@@ -1,0 +1,18 @@
+{
+  "annotations": {
+    "app/tier": "frontend",
+    "owner~team": "platform",
+    "meta~1/key": "v2"
+  },
+  "debug": false,
+  "enabled": 1,
+  "features": [
+    "audit",
+    "fips"
+  ],
+  "ports": {
+    "http": 80,
+    "https": 443
+  },
+  "retries": 3
+}
