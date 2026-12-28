@@ -83,6 +83,7 @@ def _diff_values(
         return
 
     # Strict JSON type equality: prevents Python's True == 1 / False == 0 / 1 == 1.0.
+    # Signed zero (-0.0 vs 0.0) compares equal under Python and RFC 8259 numeric semantics.
     if type(expected) is not type(observed) or expected != observed:
         records.append(
             DriftRecord(

@@ -37,7 +37,10 @@ def _emit_error(message: str) -> int:
 
 def _write_output(text: str, out_path: str | None) -> None:
     """Write UTF-8 LF output deterministically to stdout or a file path."""
-    encoded = text.encode("utf-8")
+    try:
+        encoded = text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise InputError(f"Output is not valid UTF-8: {exc.reason}") from exc
     if out_path is None or out_path == "-":
         sys.stdout.buffer.write(encoded)
         sys.stdout.buffer.flush()
@@ -113,6 +116,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise InputError(f"Unsupported command: {args.command}")
     except InputError as exc:
         return _emit_error(str(exc))
+    except (UnicodeEncodeError, ValueError) as exc:
+        return _emit_error(f"Output encoding or serialization error: {exc}")
 
 
 if __name__ == "__main__":

@@ -41,11 +41,36 @@ def test_join_pointer() -> None:
         '{"value": NaN}',
         '{"value": Infinity}',
         '{"value": -Infinity}',
+        '{"value": 1e309}',
+        '{"value": 1e999}',
+        '{"value": -1e999}',
+        '{"value": 9e9999999}',
     ],
 )
-def test_strict_json_rejects_non_rfc8259_constants(payload: str) -> None:
-    with pytest.raises(InputError, match="Non-standard JSON constant"):
+def test_strict_json_rejects_non_rfc8259_and_overflowing_numbers(payload: str) -> None:
+    with pytest.raises(
+        InputError, match="Non-(standard JSON constant|finite JSON number)"
+    ):
         strict_json_loads(payload)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        '{"bad": "\\uD800"}',
+        '{"bad": "\\uDC00"}',
+        '{"list": ["ok", "\\uD83D"]}',
+        '{"\\uD800": "value"}',
+    ],
+)
+def test_strict_json_rejects_unpaired_utf16_surrogates(payload: str) -> None:
+    with pytest.raises(InputError, match="Unpaired UTF-16 surrogate"):
+        strict_json_loads(payload)
+
+
+def test_strict_json_allows_valid_surrogate_pair_emoji() -> None:
+    parsed = strict_json_loads('{"emoji": "\\uD83D\\uDE00"}')
+    assert parsed == {"emoji": "\U0001f600"}
 
 
 def test_strict_json_rejects_duplicate_keys() -> None:

@@ -140,6 +140,12 @@ def test_cli_credential_guard_exit_2_without_leaking_value(tmp_path: Path) -> No
         "{not json",
         '{"x": NaN}',
         '{"x": Infinity}',
+        '{"x": 1e999}',
+        '{"x": -1e999}',
+        '{"x": 1e309}',
+        '{"x": 9e9999999}',
+        '{"x": "\\uD800"}',
+        '{"\\uDC00": "v"}',
         '{"x": 1, "x": 2}',
         '{"a":' * (MAX_JSON_DEPTH + 2) + "1" + "}" * (MAX_JSON_DEPTH + 2),
         "[1, 2, 3]",
@@ -174,14 +180,22 @@ def test_cli_missing_file_and_bad_args_exit_2(tmp_path: Path) -> None:
     assert err["ok"] is False
 
 
-def test_cli_invalid_ingested_at_exit_2() -> None:
+@pytest.mark.parametrize(
+    "bad_ts",
+    [
+        "2026-12-28",
+        "2026-12-28T12:00:00Z\n",
+        " 2026-12-28T12:00:00Z ",
+    ],
+)
+def test_cli_invalid_ingested_at_exit_2(bad_ts: str) -> None:
     res = _run_cbdd(
         "diff",
         str(FIXTURES / "snapshot_clean.json"),
         "--baseline",
         str(FIXTURES / "baseline_basic.json"),
         "--ingested-at",
-        "2026-12-28",
+        bad_ts,
     )
     assert res.returncode == 2
     err = json.loads(res.stderr.decode("utf-8"))

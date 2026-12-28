@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -76,6 +77,44 @@ def _reject_json_constant(token: str) -> Any:
     raise InputError(f"Non-standard JSON constant is not allowed: {token}")
 
 
+def _parse_finite_float(token: str) -> float:
+    """Parse a JSON float and reject overflows to +/-Infinity or NaN."""
+    value = float(token)
+    if not math.isfinite(value):
+        raise InputError("Non-finite JSON number is not allowed")
+    return value
+
+
+def _has_unpaired_surrogate(text: str) -> bool:
+    """Return True if ``text`` contains any UTF-16 surrogate code point."""
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
+def _reject_unpaired_surrogates(root: Any) -> None:
+    """Iteratively reject unpaired UTF-16 surrogates in all keys and string values."""
+    stack: list[tuple[Any, str]] = [(root, "")]
+    while stack:
+        current, pointer = stack.pop()
+        if isinstance(current, str):
+            if _has_unpaired_surrogate(current):
+                loc = pointer or "/"
+                raise InputError(f"Unpaired UTF-16 surrogate at {loc} is not allowed")
+        elif isinstance(current, dict):
+            for key, child in current.items():
+                if not isinstance(key, str):
+                    loc = pointer or "/"
+                    raise InputError(f"Non-string object key at {loc} is not allowed")
+                child_pointer = join_pointer(pointer, key)
+                if _has_unpaired_surrogate(key):
+                    raise InputError(
+                        f"Unpaired UTF-16 surrogate in key at {child_pointer} is not allowed"
+                    )
+                stack.append((child, child_pointer))
+        elif isinstance(current, list):
+            for index, child in enumerate(current):
+                stack.append((child, join_pointer(pointer, index)))
+
+
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     """Build a dict while rejecting duplicate keys within the same JSON object."""
     obj: dict[str, Any] = {}
@@ -119,6 +158,7 @@ def strict_json_loads(raw: str, *, source_label: str = "input") -> dict[str, Any
         value = json.loads(
             raw,
             parse_constant=_reject_json_constant,
+            parse_float=_parse_finite_float,
             object_pairs_hook=_reject_duplicate_keys,
         )
     except InputError:
@@ -135,6 +175,7 @@ def strict_json_loads(raw: str, *, source_label: str = "input") -> dict[str, Any
     if not isinstance(value, dict):
         raise InputError(f"{source_label} root must be a JSON object")
 
+    _reject_unpaired_surrogates(value)
     reject_credential_keys(value)
     return value
 

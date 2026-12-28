@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.resources
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,11 @@ _LOCATION_HASH_FIELDS = (
     "method",
     "endpoint",
 )
+
+# Strict end-of-string (\Z) patterns avoid Python regex `$` matching before a trailing `\n`.
+_SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
+_EXT_KEY_RE = re.compile(r"ext_[a-z0-9]+_[a-z0-9_]+\Z")
+_RFC3339_UTC_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\Z")
 
 
 def sha256_hex(text: str) -> str:
@@ -73,11 +79,12 @@ def normalize_rfc3339_utc(value: str) -> str:
     """Validate an RFC 3339 timestamp with timezone and return canonical UTC ending in 'Z'."""
     if not isinstance(value, str):
         raise InputError("Timestamp must be a string")
-    raw = value.strip()
-    if not raw or ("T" not in raw and "t" not in raw):
+    if not value or value != value.strip() or "\n" in value or "\r" in value:
+        raise InputError(f"Invalid RFC 3339 timestamp: {value!r}")
+    if "T" not in value and "t" not in value:
         raise InputError(f"Invalid RFC 3339 timestamp: {value!r}")
 
-    iso_candidate = raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw
+    iso_candidate = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
     try:
         parsed = datetime.fromisoformat(iso_candidate)
     except ValueError as exc:
@@ -196,6 +203,64 @@ def validate_envelope(
     for err in validator.iter_errors(data):
         json_path = ".".join(str(part) for part in err.absolute_path) or "$"
         errors.append(f"{json_path}: {err.message}")
+
+    # Strict Python checks closing jsonschema/re `$`-before-`\n` gaps and cross-field rules.
+    if isinstance(data, dict):
+        for key in data:
+            if (
+                isinstance(key, str)
+                and key.startswith("ext_")
+                and not _EXT_KEY_RE.fullmatch(key)
+            ):
+                errors.append(f"{key!r}: extension key does not match strict pattern")
+        findings = data.get("findings")
+        if isinstance(findings, list):
+            for idx, finding in enumerate(findings):
+                if not isinstance(finding, dict):
+                    continue
+                for key in finding:
+                    if (
+                        isinstance(key, str)
+                        and key.startswith("ext_")
+                        and not _EXT_KEY_RE.fullmatch(key)
+                    ):
+                        errors.append(
+                            f"findings.{idx}.{key!r}: extension key does not match strict pattern"
+                        )
+                for hash_field in ("finding_id", "evidence_hash"):
+                    hash_val = finding.get(hash_field)
+                    if isinstance(hash_val, str) and not _SHA256_RE.fullmatch(hash_val):
+                        errors.append(
+                            f"findings.{idx}.{hash_field}: must be exactly 64 lowercase hex characters"
+                        )
+                timestamps = finding.get("timestamps")
+                if isinstance(timestamps, dict):
+                    for ts_field in ("ingested_at", "scan_time"):
+                        if ts_field not in timestamps:
+                            continue
+                        ts_val = timestamps[ts_field]
+                        if not isinstance(ts_val, str) or not _RFC3339_UTC_RE.fullmatch(
+                            ts_val
+                        ):
+                            errors.append(
+                                f"findings.{idx}.timestamps.{ts_field}: "
+                                "must be a strict RFC 3339 UTC timestamp with no trailing newline"
+                            )
+                location = finding.get("location")
+                if isinstance(location, dict):
+                    start_line = location.get("start_line")
+                    end_line = location.get("end_line")
+                    if (
+                        isinstance(start_line, int)
+                        and not isinstance(start_line, bool)
+                        and isinstance(end_line, int)
+                        and not isinstance(end_line, bool)
+                        and end_line < start_line
+                    ):
+                        errors.append(
+                            f"findings.{idx}.location.end_line: "
+                            f"end_line ({end_line}) must be >= start_line ({start_line})"
+                        )
     return sorted(errors)
 
 

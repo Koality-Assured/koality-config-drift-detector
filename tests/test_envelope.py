@@ -93,9 +93,56 @@ def test_normalize_rfc3339_utc() -> None:
     )
     assert normalize_rfc3339_utc("2026-12-28T06:00:00-06:00") == "2026-12-28T12:00:00Z"
 
-    for bad in ("", "2026-12-28", "2026-12-28T12:00:00", "not-a-timestamp"):
+    for bad in (
+        "",
+        "2026-12-28",
+        "2026-12-28T12:00:00",
+        "not-a-timestamp",
+        "2026-12-28T12:00:00Z\n",
+        "\n2026-12-28T12:00:00Z",
+        " 2026-12-28T12:00:00Z ",
+        "2026-12-28T12:00:00Z\r\n",
+    ):
         with pytest.raises(InputError):
             normalize_rfc3339_utc(bad)
+
+
+def test_validate_envelope_rejects_trailing_newlines_and_inverted_lines() -> None:
+    base = build_envelope(
+        [DriftRecord("/k", "changed", 1, 2)],
+        snapshot_path="snapshot.json",
+    )
+    assert validate_envelope(base) == []
+
+    # Trailing newline in finding_id
+    bad_id = json.loads(json.dumps(base))
+    bad_id["findings"][0]["finding_id"] += "\n"
+    assert any("finding_id" in err for err in validate_envelope(bad_id))
+
+    # Trailing newline in evidence_hash
+    bad_ev = json.loads(json.dumps(base))
+    bad_ev["findings"][0]["evidence_hash"] += "\n"
+    assert any("evidence_hash" in err for err in validate_envelope(bad_ev))
+
+    # Trailing newline in timestamps.ingested_at
+    bad_ts = json.loads(json.dumps(base))
+    bad_ts["findings"][0]["timestamps"]["ingested_at"] += "\n"
+    assert any("timestamps.ingested_at" in err for err in validate_envelope(bad_ts))
+
+    # Trailing newline in top-level and finding ext_* keys
+    bad_ext_top = json.loads(json.dumps(base))
+    bad_ext_top["ext_drift_note\n"] = "x"
+    assert any("extension key" in err for err in validate_envelope(bad_ext_top))
+
+    bad_ext_finding = json.loads(json.dumps(base))
+    bad_ext_finding["findings"][0]["ext_drift_extra\n"] = "x"
+    assert any("extension key" in err for err in validate_envelope(bad_ext_finding))
+
+    # end_line < start_line cross-field check (MINOR-4)
+    bad_lines = json.loads(json.dumps(base))
+    bad_lines["findings"][0]["location"]["start_line"] = 10
+    bad_lines["findings"][0]["location"]["end_line"] = 5
+    assert any("end_line" in err for err in validate_envelope(bad_lines))
 
 
 def test_normalize_location_path() -> None:
