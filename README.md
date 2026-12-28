@@ -1,0 +1,121 @@
+<div align="center">
+
+![Koality Config Drift Detector Banner](assets/koality-config-drift-detector-banner.svg)
+
+# Koality Config Drift Detector
+
+<p align="center">
+  <img src="assets/koality-config-drift-detector-logo.svg" alt="Koality Config Drift Detector Logo" width="128" height="128" />
+</p>
+
+**Deterministic configuration drift detection against committed baselines.**
+
+[![CI](https://github.com/Koality-Assured/koality-config-drift-detector/actions/workflows/ci.yml/badge.svg)](https://github.com/Koality-Assured/koality-config-drift-detector/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python >=3.11](https://img.shields.io/badge/python-%3E%3D3.11-blue.svg)](pyproject.toml)
+[![Domain: Security](https://img.shields.io/badge/domain-security-blueviolet.svg)](https://github.com/Koality-Assured/koality-config-drift-detector)
+[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-yellow.svg)](https://conventionalcommits.org)
+
+</div>
+
+---
+
+## Status: Slice 0 (Foundation)
+
+This repository implements **Slice 0** of `koality-config-drift-detector`:
+
+- **Canonical config model & strict RFC 8259 JSON loader** (`src/config_drift_detector/model.py`):
+  - Rejects `NaN`, `Infinity`, and `-Infinity` (`parse_constant`).
+  - Rejects duplicate object keys at any nesting depth (`object_pairs_hook`).
+  - Enforces `MAX_JSON_DEPTH = 128` via iterative pre-scan (strings/escapes ignored) plus `RecursionError` handling.
+  - Fails closed with exit code `2` on credential-looking keys (`password`, `passphrase`, `secret`, `token`, `access_token`, `refresh_token`, `client_secret`, `private_key`, `api_key`, `credential`), reporting only the RFC 6901 pointer path and never echoing raw values.
+- **RFC 6901 recursive JSON-tree diff engine** (`src/config_drift_detector/diff.py`):
+  - Encodes pointer tokens per RFC 6901 (`~` → `~0`, `/` → `~1`).
+  - Uses strict JSON type equality (so `true` != `1`, `false` != `0`, `1` != `1.0`).
+  - Emits normalized drift records (`pointer`, `change_type`: `changed` / `removed` / `added`, `expected`, `observed`) sorted deterministically by pointer path.
+- **Findings Envelope v0 emitter** (`src/config_drift_detector/envelope.py`):
+  - Validates every emitted envelope against the vendored frozen schema at [`schemas/findings-envelope-v0.schema.json`](schemas/findings-envelope-v0.schema.json) (provenance: [`schemas/README.md`](schemas/README.md), `Koality-Assured/koality-findings-normalizer@fb3e585`).
+  - Stores drift fields under `ext_drift_pointer`, `ext_drift_change_type`, `ext_drift_expected`, and `ext_drift_observed`.
+  - Computes deterministic 64-hex SHA-256 `evidence_hash` and `finding_id` values; defaults `timestamps.ingested_at` to the UTC epoch sentinel `1970-01-01T00:00:00Z`.
+  - Sets `location.path` to the normalized snapshot path without fabricating `start_line`.
+  - Serializes deterministically with sorted keys, 2-space indent, LF line endings, and trailing newline.
+- **`cbdd` CLI** (`src/config_drift_detector/cli.py`):
+  - Offline only: no LLM calls, no network calls, no credential handling.
+
+Capabilities planned for **Slices 1–4** (versioned baseline schema & accept-lists, pluggable YAML/Windows/GPO adapters, baseline-derived severity mapping, and GHCR release packaging) are **not implemented yet** — see [Roadmap](#roadmap) below.
+
+## Install
+
+Requires Python 3.11+.
+
+```bash
+git clone https://github.com/Koality-Assured/koality-config-drift-detector.git
+cd koality-config-drift-detector
+python -m pip install -e ".[dev]"
+```
+
+## CLI Usage
+
+```bash
+# Compare a snapshot against a baseline (writes envelope v0 JSON to stdout)
+cbdd diff snapshot.json --baseline baseline.json
+
+# Write output to a file with an explicit RFC 3339 UTC timestamp
+cbdd diff snapshot.json --baseline baseline.json --out drift.json --ingested-at 2026-12-28T12:00:00Z
+
+# Read snapshot from stdin
+cat snapshot.json | cbdd diff - --baseline baseline.json
+```
+
+`python -m config_drift_detector.cli` accepts the exact same arguments.
+
+### Exit Codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | No drift detected (valid empty `findings: []` envelope written) |
+| `1` | Drift detected (valid envelope with normalized drift findings written) |
+| `2` | Usage, input, JSON, depth, duplicate-key, or credential-guard error (machine-readable JSON error on stderr; no output file written) |
+
+## Envelope v0 Mapping
+
+Each drift record becomes one finding conforming to [`schemas/findings-envelope-v0.schema.json`](schemas/findings-envelope-v0.schema.json):
+
+| Field | Value in Slice 0 |
+| --- | --- |
+| `rule_id` | `config-drift.<change_type>` (`changed` / `removed` / `added`) |
+| `rule_version` | Package version (`0.1.0`) |
+| `severity` | `"medium"` (Slice 0 default; Slice 3 derives severity from baseline rules) |
+| `confidence` | `"high"` |
+| `location.path` | Normalized POSIX snapshot path (`"stdin"` when reading from `-`); no fake `start_line` |
+| `timestamps.ingested_at` | `--ingested-at` normalized to RFC 3339 UTC, or `1970-01-01T00:00:00Z` |
+| `ext_drift_pointer` | RFC 6901 JSON Pointer |
+| `ext_drift_change_type` | `"changed"`, `"removed"`, or `"added"` |
+| `ext_drift_expected` | Baseline value (`null` when `added`) |
+| `ext_drift_observed` | Snapshot value (`null` when `removed`) |
+
+## Development & Checks
+
+```bash
+ruff format --check
+ruff check
+pytest tests
+```
+
+## Roadmap
+
+| Slice | Scope | Status |
+| --- | --- | --- |
+| Slice 0 | Canonical model, RFC 6901 diff engine, strict JSON & credential guards, envelope v0 emitter, `cbdd diff` CLI, golden tests | **Implemented** |
+| Slice 1 | Versioned baseline schema (`baseline_version`) and time-bounded accept-lists | Planned |
+| Slice 2 | Pluggable adapter architecture (generic YAML, Windows/GPO parity port) | Planned |
+| Slice 3 | Baseline-derived severity classification and `insufficient_evidence` propagation | Planned |
+| Slice 4 | Offline GHCR container release and reproducible tagged builds | Planned |
+
+## Security
+
+See [SECURITY.md](SECURITY.md). All fixtures in this repository are synthetic and contain no credentials or real PII.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

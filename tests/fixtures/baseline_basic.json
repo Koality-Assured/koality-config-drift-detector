@@ -1,0 +1,19 @@
+{
+  "annotations": {
+    "app/tier": "backend",
+    "owner~team": "platform",
+    "meta~1/key": "v1"
+  },
+  "enabled": true,
+  "features": [
+    "audit",
+    "fips",
+    "metrics"
+  ],
+  "legacy_flag": "remove-me",
+  "ports": {
+    "http": 80,
+    "https": 443
+  },
+  "retries": 3
+}

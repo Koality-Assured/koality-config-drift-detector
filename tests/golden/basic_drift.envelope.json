@@ -1,0 +1,169 @@
+{
+  "engine": {
+    "name": "koality-config-drift-detector",
+    "version": "0.1.0"
+  },
+  "envelope_version": "0",
+  "findings": [
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "20ce3b235ac2abd52d4e1c308fc36ff4b30a254b5ea8472f2c431304bdcec353",
+      "ext_drift_change_type": "changed",
+      "ext_drift_expected": "backend",
+      "ext_drift_observed": "frontend",
+      "ext_drift_pointer": "/annotations/app~1tier",
+      "finding_id": "b85784bae476280011cd7830e87ccd1bc82343d1851b8fe8d38f99054a0afa06",
+      "location": {
+        "path": "tests/fixtures/snapshot_drift.json"
+      },
+      "message": "Configuration drift (changed) at /annotations/app~1tier",
+      "rule_id": "config-drift.changed",
+      "rule_version": "0.1.0",
+      "scanner": {
+        "dialect_version": "0.1.0",
+        "name": "koality-config-drift-detector",
+        "output_dialect": "config-drift-json",
+        "version": "0.1.0"
+      },
+      "severity": "medium",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "83fd3a3d780dc2d7adc80fd3f718ffe5c9de785183d5f02bc99d6fc4f8e0a776",
+      "ext_drift_change_type": "changed",
+      "ext_drift_expected": "v1",
+      "ext_drift_observed": "v2",
+      "ext_drift_pointer": "/annotations/meta~01~1key",
+      "finding_id": "5cf84f613e6a7d75336442b30decfac9f5deac90737b266f9e9b52e3b545f513",
+      "location": {
+        "path": "tests/fixtures/snapshot_drift.json"
+      },
+      "message": "Configuration drift (changed) at /annotations/meta~01~1key",
+      "rule_id": "config-drift.changed",
+      "rule_version": "0.1.0",
+      "scanner": {
+        "dialect_version": "0.1.0",
+        "name": "koality-config-drift-detector",
+        "output_dialect": "config-drift-json",
+        "version": "0.1.0"
+      },
+      "severity": "medium",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "f19fcfbb668b29c6308ce8c74c2dc29743a4c099240d0d447122dfd29cce2d9e",
+      "ext_drift_change_type": "added",
+      "ext_drift_expected": null,
+      "ext_drift_observed": false,
+      "ext_drift_pointer": "/debug",
+      "finding_id": "5fd6061c2b3920ccb1b7a5332c5e7ddd132739f24d10dc30100bf6f2a395d9d6",
+      "location": {
+        "path": "tests/fixtures/snapshot_drift.json"
+      },
+      "message": "Configuration drift (added) at /debug",
+      "rule_id": "config-drift.added",
+      "rule_version": "0.1.0",
+      "scanner": {
+        "dialect_version": "0.1.0",
+        "name": "koality-config-drift-detector",
+        "output_dialect": "config-drift-json",
+        "version": "0.1.0"
+      },
+      "severity": "medium",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "21b42680410aba511fd6fdd995ab0884499028e5a71dab26e4fb1d37b8a4e65c",
+      "ext_drift_change_type": "changed",
+      "ext_drift_expected": true,
+      "ext_drift_observed": 1,
+      "ext_drift_pointer": "/enabled",
+      "finding_id": "fb20ffe58d47903d5dc63fe08c9b367c31a282d2be6b89abeec41e07cb516862",
+      "location": {
+        "path": "tests/fixtures/snapshot_drift.json"
+      },
+      "message": "Configuration drift (changed) at /enabled",
+      "rule_id": "config-drift.changed",
+      "rule_version": "0.1.0",
+      "scanner": {
+        "dialect_version": "0.1.0",
+        "name": "koality-config-drift-detector",
+        "output_dialect": "config-drift-json",
+        "version": "0.1.0"
+      },
+      "severity": "medium",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "5836aa3d89c0fe2e7991995218a6a160b3e432ced35c90b373209345db8cc1de",
+      "ext_drift_change_type": "removed",
+      "ext_drift_expected": "metrics",
+      "ext_drift_observed": null,
+      "ext_drift_pointer": "/features/2",
+      "finding_id": "9dbee378c66c2e6b28e6854edca4fc3f0534fa6eccd77ce78465fcca53cd6633",
+      "location": {
+        "path": "tests/fixtures/snapshot_drift.json"
+      },
+      "message": "Configuration drift (removed) at /features/2",
+      "rule_id": "config-drift.removed",
+      "rule_version": "0.1.0",
+      "scanner": {
+        "dialect_version": "0.1.0",
+        "name": "koality-config-drift-detector",
+        "output_dialect": "config-drift-json",
+        "version": "0.1.0"
+      },
+      "severity": "medium",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "27b6d3d15e1c17f332697ffaf0776743c515b7e16ed7912954a10b7209271e55",
+      "ext_drift_change_type": "removed",
+      "ext_drift_expected": "remove-me",
+      "ext_drift_observed": null,
+      "ext_drift_pointer": "/legacy_flag",
+      "finding_id": "52db713618ccb269a8f06a6451d80afc715d501278bc841cbf5ae6d49cda9ba2",
+      "location": {
+        "path": "tests/fixtures/snapshot_drift.json"
+      },
+      "message": "Configuration drift (removed) at /legacy_flag",
+      "rule_id": "config-drift.removed",
+      "rule_version": "0.1.0",
+      "scanner": {
+        "dialect_version": "0.1.0",
+        "name": "koality-config-drift-detector",
+        "output_dialect": "config-drift-json",
+        "version": "0.1.0"
+      },
+      "severity": "medium",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    }
+  ],
+  "pack": {
+    "name": "generic-json",
+    "version": "0.1.0"
+  }
+}

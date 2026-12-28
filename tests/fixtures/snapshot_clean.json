@@ -1,0 +1,19 @@
+{
+  "retries": 3,
+  "ports": {
+    "https": 443,
+    "http": 80
+  },
+  "legacy_flag": "remove-me",
+  "features": [
+    "audit",
+    "fips",
+    "metrics"
+  ],
+  "enabled": true,
+  "annotations": {
+    "meta~1/key": "v1",
+    "owner~team": "platform",
+    "app/tier": "backend"
+  }
+}
