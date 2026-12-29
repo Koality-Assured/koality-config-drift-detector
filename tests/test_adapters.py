@@ -381,6 +381,7 @@ def test_validate_baseline_yaml_and_date_normalization(tmp_path: Path) -> None:
         ("list_root", "- a\n- b\n"),
         ("scalar_root", "just-a-string\n"),
         ("naive_timestamp", "ts: 2026-12-29T12:00:00\n"),
+        ("utf8_bom", "\ufeffa: 1\n"),
     ],
 )
 def test_adversarial_yaml_rejected(label: str, payload: str, tmp_path: Path) -> None:
@@ -471,3 +472,39 @@ def test_cli_detect_raw_utf8_lf_stdout_under_cp1252(tmp_path: Path) -> None:
     assert "h\u00e9llo \u2014 \u65e5\u672c\u8a9e".encode("utf-8") in res.stdout
     decoded = json.loads(res.stdout.decode("utf-8"))
     assert validate_envelope(decoded) == []
+
+
+@pytest.mark.parametrize(
+    ("label", "payload"),
+    [
+        ("nul", b"a: 1\x00\n"),
+        ("bel", b"a: \x07\n"),
+        ("esc", b"a: \x1b[31mred\x1b[0m\n"),
+        ("del", b"a: \x7f\n"),
+        ("utf8_bom", b"\xef\xbb\xbfa: 1\n"),
+    ],
+)
+def test_yaml_control_chars_and_bom_exit_2_on_detect_and_validate(
+    label: str, payload: bytes, tmp_path: Path
+) -> None:
+    bad_yaml = tmp_path / f"ctrl_{label}.yaml"
+    bad_yaml.write_bytes(payload)
+
+    res_detect = _run_cbdd(
+        "detect",
+        str(bad_yaml),
+        "--baseline",
+        str(FIXTURES / "baseline_demo.yaml"),
+    )
+    assert res_detect.returncode == 2, (
+        f"detect {label} returned {res_detect.returncode}"
+    )
+    assert res_detect.stdout == b""
+    assert json.loads(res_detect.stderr.decode("utf-8"))["ok"] is False
+
+    res_validate = _run_cbdd("validate-baseline", str(bad_yaml))
+    assert res_validate.returncode == 2, (
+        f"validate-baseline {label} returned {res_validate.returncode}"
+    )
+    assert res_validate.stdout == b""
+    assert json.loads(res_validate.stderr.decode("utf-8"))["ok"] is False

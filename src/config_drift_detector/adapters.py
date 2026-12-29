@@ -228,8 +228,12 @@ def _validate_canonical_tree(root: Any, *, max_depth: int = MAX_DEPTH) -> None:
 
 def strict_yaml_loads(raw: str, *, source_label: str = "input") -> dict[str, Any]:
     """Parse one safe YAML mapping with depth, alias, duplicate-key, float, and credential guards."""
-    loader = _StrictSafeLoader(raw, max_depth=MAX_DEPTH)
+    if raw.startswith("\ufeff"):
+        raise InputError(f"{source_label} must not start with a UTF-8 BOM")
+
+    loader: _StrictSafeLoader | None = None
     try:
+        loader = _StrictSafeLoader(raw, max_depth=MAX_DEPTH)
         value = loader.get_single_data()
     except InputError:
         raise
@@ -243,7 +247,8 @@ def strict_yaml_loads(raw: str, *, source_label: str = "input") -> dict[str, Any
     except ValueError as exc:
         raise InputError(f"{source_label} is not valid YAML: {exc}") from exc
     finally:
-        loader.dispose()
+        if loader is not None:
+            loader.dispose()
 
     if not isinstance(value, dict):
         raise InputError(f"{source_label} root must be a YAML mapping")
