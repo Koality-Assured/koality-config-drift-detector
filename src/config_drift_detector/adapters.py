@@ -12,7 +12,8 @@ import yaml
 from config_drift_detector.model import (
     MAX_JSON_DEPTH,
     InputError,
-    _reject_unpaired_surrogates,
+    _reject_disallowed_unicode,
+    has_disallowed_raw_unicode,
     read_utf8_source,
     reject_credential_keys,
     strict_json_loads,
@@ -214,6 +215,10 @@ def strict_yaml_loads(raw: str, *, source_label: str = "input") -> dict[str, Any
     """Parse one safe YAML mapping with depth, alias, duplicate-key, float, and credential guards."""
     if raw.startswith("\ufeff"):
         raise InputError(f"{source_label} must not start with a UTF-8 BOM")
+    if has_disallowed_raw_unicode(raw):
+        raise InputError(
+            f"{source_label} contains disallowed control or format Unicode characters"
+        )
 
     loader: _StrictSafeLoader | None = None
     try:
@@ -238,7 +243,7 @@ def strict_yaml_loads(raw: str, *, source_label: str = "input") -> dict[str, Any
         raise InputError(f"{source_label} root must be a YAML mapping")
 
     _validate_canonical_tree(value, max_depth=MAX_DEPTH)
-    _reject_unpaired_surrogates(value)
+    _reject_disallowed_unicode(value)
     reject_credential_keys(value)
     return value
 

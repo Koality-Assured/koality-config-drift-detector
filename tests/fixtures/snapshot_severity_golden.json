@@ -1,0 +1,9 @@
+{
+  "annotations": {
+    "app/tier": "frontend",
+    "extra_note": "unexpected"
+  },
+  "enabled": false,
+  "mode": "disabled",
+  "retries": "three"
+}

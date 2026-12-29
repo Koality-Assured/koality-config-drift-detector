@@ -18,6 +18,8 @@ class DriftRecord:
     observed: Any
     status: str | None = None
     severity: str | None = None
+    drift_type: str | None = None
+    severity_source: str | None = None
     accept_expired: bool = False
     accept_owner: str | None = None
     accept_expires_at: str | None = None

@@ -687,14 +687,27 @@ def evaluate_windows_gpo_controls(
     return report, 0 if status == "compliant" else 1
 
 
-def annotate_windows_gpo_records(records: list[DriftRecord]) -> list[DriftRecord]:
-    """Apply reference severities and ``insufficient_evidence`` status for windows-gpo findings.
+def annotate_windows_gpo_records(
+    records: list[DriftRecord],
+    *,
+    baseline: Any | None = None,
+) -> list[DriftRecord]:
+    """Propagate ``insufficient_evidence`` while preserving baseline-derived severities.
 
-    - Known Windows/GPO control pointers inherit the reference severity (``high``/``medium``).
-    - Missing controls (``change_type == "removed"``) and invalid evidence value types
-      receive ``status = "insufficient_evidence"``, mirroring reference ``unknown`` status.
-    - Existing ``accept_expired`` annotations are preserved.
+    - Missing controls (``change_type == "removed"``) retain ``drift_type="removed-control"``
+      and receive ``status = "insufficient_evidence"``, mirroring reference ``unknown`` status.
+    - Present controls with invalid evidence value types are reclassified to
+      ``drift_type = "insufficient_evidence"`` and ``status = "insufficient_evidence"``;
+      when ``baseline`` is supplied, severity is re-resolved from the baseline for
+      ``"insufficient_evidence"`` (never overwritten with hardcoded ``ControlSpec.severity``).
+    - Existing baseline-derived ``severity`` and ``severity_source`` values and
+      ``accept_expired`` annotations are preserved.
     """
+    from config_drift_detector.baseline import (
+        DRIFT_TYPE_INSUFFICIENT_EVIDENCE,
+        resolve_severity,
+    )
+
     annotated: list[DriftRecord] = []
     for record in records:
         spec = CONTROL_SPECS_BY_POINTER.get(record.pointer)
@@ -703,10 +716,29 @@ def annotate_windows_gpo_records(records: list[DriftRecord]) -> list[DriftRecord
             continue
 
         status = record.status
-        if record.change_type == "removed" or not is_valid_evidence_value(
-            spec, record.observed
-        ):
+        drift_type = record.drift_type
+        severity = record.severity
+        severity_source = record.severity_source
+
+        if record.change_type == "removed":
             status = "insufficient_evidence"
+        elif not is_valid_evidence_value(spec, record.observed):
+            status = "insufficient_evidence"
+            drift_type = DRIFT_TYPE_INSUFFICIENT_EVIDENCE
+            if baseline is not None:
+                severity, severity_source = resolve_severity(
+                    baseline, record.pointer, DRIFT_TYPE_INSUFFICIENT_EVIDENCE
+                )
+
+        if severity is None:
+            if baseline is not None and drift_type is not None:
+                severity, severity_source = resolve_severity(
+                    baseline, record.pointer, drift_type
+                )
+            else:
+                raise InputError(
+                    f"Missing baseline-derived severity for windows-gpo control {record.pointer!r}"
+                )
 
         annotated.append(
             DriftRecord(
@@ -715,7 +747,9 @@ def annotate_windows_gpo_records(records: list[DriftRecord]) -> list[DriftRecord
                 expected=record.expected,
                 observed=record.observed,
                 status=status,
-                severity=spec.severity,
+                severity=severity,
+                drift_type=drift_type,
+                severity_source=severity_source,
                 accept_expired=record.accept_expired,
                 accept_owner=record.accept_owner,
                 accept_expires_at=record.accept_expires_at,

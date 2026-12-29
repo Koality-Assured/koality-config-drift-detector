@@ -1,26 +1,38 @@
-# Synthetic baseline-v1 YAML fixture for Slice 2 adapter demos and tests.
+# Synthetic baseline-v1 YAML fixture for Slice 2/3 adapter and severity demos and tests.
 # Not a CIS or universal compliance baseline.
 baseline_version: "1.0.0"
 baseline_profile: example-generic-app-config-synthetic
-description: Synthetic YAML baseline demonstrating cbdd detect with JSON and YAML snapshots.
+description: Synthetic YAML baseline demonstrating cbdd detect with baseline-derived severities for JSON and YAML snapshots.
+severity_map:
+  changed-value: medium
+  removed-control: high
+  added-control: low
+  unapproved-value: high
+  insufficient_evidence: medium
 rules:
   /annotations/app~1tier:
     description: Example RFC 6901 escaped pointer requiring exact string match.
     expected: backend
+    severity: low
   /annotations/meta~01~1key:
     description: Example escaped tilde+slash pointer.
     expected: v1
   /enabled:
     description: Strict boolean match (integer 1 does not satisfy true).
     expected: true
+    severity: critical
   /features/2:
-    description: Required third feature entry (triggers removed drift when missing).
+    description: Required third feature entry (triggers removed-control and insufficient_evidence when missing).
     expected: metrics
+    severity_map:
+      removed-control: high
+      changed-value: medium
   /ports/https:
     description: Enumerated allowed TLS listener ports.
     enum:
       - 443
       - 8443
+    severity: high
   /retries:
     description: Inclusive numeric bounds check.
     minimum: 1

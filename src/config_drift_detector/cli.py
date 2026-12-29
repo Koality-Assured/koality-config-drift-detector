@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from pathlib import Path
 from typing import NoReturn, Sequence
 
 from config_drift_detector import __version__
@@ -24,6 +23,8 @@ from config_drift_detector.model import (
     EXIT_ERROR,
     EXIT_OK,
     InputError,
+    atomic_write_bytes,
+    check_output_collision,
     load_config_file,
 )
 from config_drift_detector.windows_gpo import annotate_windows_gpo_records
@@ -44,8 +45,13 @@ def _emit_error(message: str) -> int:
     return EXIT_ERROR
 
 
-def _write_output(text: str, out_path: str | None) -> None:
-    """Write UTF-8 LF output deterministically to stdout or a file path."""
+def _write_output(
+    text: str,
+    out_path: str | None,
+    *,
+    input_paths: Sequence[str] = (),
+) -> None:
+    """Write UTF-8 LF output deterministically to stdout or atomically to a file."""
     try:
         encoded = text.encode("utf-8")
     except UnicodeEncodeError as exc:
@@ -55,10 +61,8 @@ def _write_output(text: str, out_path: str | None) -> None:
         sys.stdout.buffer.flush()
         return
 
-    try:
-        Path(out_path).write_bytes(encoded)
-    except OSError as exc:
-        raise InputError(f"Cannot write output file: {exc}") from exc
+    check_output_collision(out_path, input_paths)
+    atomic_write_bytes(out_path, encoded)
 
 
 def _build_parser() -> _StrictArgumentParser:
@@ -218,7 +222,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     baseline_version=baseline_v1.baseline_version,
                     baseline_profile=baseline_v1.baseline_profile,
                 )
-            _write_output(serialize_envelope(envelope), args.out)
+            _write_output(
+                serialize_envelope(envelope),
+                args.out,
+                input_paths=(args.snapshot, args.baseline),
+            )
             return EXIT_DRIFT if records else EXIT_OK
 
         if args.command == "detect":
@@ -240,7 +248,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.adapter is not None
                 and args.adapter.strip().casefold() == "windows-gpo"
             ):
-                records = annotate_windows_gpo_records(records)
+                records = annotate_windows_gpo_records(records, baseline=baseline_v1)
             envelope = build_envelope(
                 records,
                 snapshot_path=args.snapshot,
@@ -248,7 +256,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 baseline_version=baseline_v1.baseline_version,
                 baseline_profile=baseline_v1.baseline_profile,
             )
-            _write_output(serialize_envelope(envelope), args.out)
+            _write_output(
+                serialize_envelope(envelope),
+                args.out,
+                input_paths=(args.snapshot, args.baseline),
+            )
             return EXIT_DRIFT if records else EXIT_OK
 
         if args.command == "validate-baseline":
@@ -275,8 +287,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise InputError(f"Unsupported command: {args.command}")
     except InputError as exc:
         return _emit_error(str(exc))
-    except (UnicodeEncodeError, ValueError) as exc:
-        return _emit_error(f"Output encoding or serialization error: {exc}")
+    except (
+        UnicodeEncodeError,
+        ValueError,
+        TypeError,
+        OverflowError,
+        RecursionError,
+    ) as exc:
+        return _emit_error(f"Input or serialization error: {exc}")
 
 
 if __name__ == "__main__":

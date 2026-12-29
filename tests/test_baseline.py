@@ -43,6 +43,13 @@ def _valid_baseline(**overrides: Any) -> dict[str, Any]:
     doc: dict[str, Any] = {
         "baseline_version": "1.0.0",
         "baseline_profile": "synthetic-unit-test-profile",
+        "severity_map": {
+            "changed-value": "medium",
+            "removed-control": "high",
+            "added-control": "low",
+            "unapproved-value": "high",
+            "insufficient_evidence": "medium",
+        },
         "rules": {
             "/annotations/app~1tier": {"expected": "backend"},
             "/enabled": {"expected": True},
@@ -416,11 +423,11 @@ def test_cli_validate_baseline_and_expired_reporting(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "bad_raw",
     [
-        '{"baseline_version": "1.0.0", "baseline_profile": "p", "rules": {"/x": {"expected": NaN}}}',
-        '{"baseline_version": "1.0.0", "baseline_profile": "p", "rules": {"/x": {"minimum": 1e999}}}',
-        '{"baseline_version": "1.0.0", "baseline_profile": "p", "rules": {"/x": {"expected": "\\uD800"}}}',
-        '{"baseline_version": "1.0.0", "baseline_profile": "p", "rules": {"/x": {"expected": 1}, "/x": {"expected": 2}}}',
-        '{"baseline_version": "1.0.0\\n", "baseline_profile": "p", "rules": {}}',
+        '{"baseline_version": "1.0.0", "baseline_profile": "p", "severity_map": {"changed-value": "medium", "removed-control": "high", "added-control": "low", "unapproved-value": "high", "insufficient_evidence": "medium"}, "rules": {"/x": {"expected": NaN}}}',
+        '{"baseline_version": "1.0.0", "baseline_profile": "p", "severity_map": {"changed-value": "medium", "removed-control": "high", "added-control": "low", "unapproved-value": "high", "insufficient_evidence": "medium"}, "rules": {"/x": {"minimum": 1e999}}}',
+        '{"baseline_version": "1.0.0", "baseline_profile": "p", "severity_map": {"changed-value": "medium", "removed-control": "high", "added-control": "low", "unapproved-value": "high", "insufficient_evidence": "medium"}, "rules": {"/x": {"expected": "\\uD800"}}}',
+        '{"baseline_version": "1.0.0", "baseline_profile": "p", "severity_map": {"changed-value": "medium", "removed-control": "high", "added-control": "low", "unapproved-value": "high", "insufficient_evidence": "medium"}, "rules": {"/x": {"expected": 1}, "/x": {"expected": 2}}}',
+        '{"baseline_version": "1.0.0\\n", "baseline_profile": "p", "severity_map": {"changed-value": "medium", "removed-control": "high", "added-control": "low", "unapproved-value": "high", "insufficient_evidence": "medium"}, "rules": {}}',
     ],
 )
 def test_cli_validate_baseline_strict_json_exit_2(tmp_path: Path, bad_raw: str) -> None:

@@ -7,7 +7,8 @@
   "required": [
     "baseline_version",
     "baseline_profile",
-    "rules"
+    "rules",
+    "severity_map"
   ],
   "properties": {
     "$schema": {
@@ -38,6 +39,14 @@
         "$ref": "#/$defs/rule"
       }
     },
+    "severity_map": {
+      "$ref": "#/$defs/severity_map"
+    },
+    "report_added_controls": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, snapshot keys not covered by any baseline rule are emitted as added-control drift findings."
+    },
     "accept_list": {
       "type": "array",
       "description": "Time-bounded approved deviations. Expired entries are never silently honored.",
@@ -58,6 +67,69 @@
       "format": "date",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
     },
+    "severity": {
+      "type": "string",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "info"
+      ],
+      "description": "Findings Envelope v0 severity level sourced from the baseline."
+    },
+    "severity_map": {
+      "type": "object",
+      "description": "Baseline-level mapping from drift classification type to Findings Envelope v0 severity.",
+      "required": [
+        "changed-value",
+        "removed-control",
+        "added-control",
+        "unapproved-value",
+        "insufficient_evidence"
+      ],
+      "properties": {
+        "changed-value": {
+          "$ref": "#/$defs/severity"
+        },
+        "removed-control": {
+          "$ref": "#/$defs/severity"
+        },
+        "added-control": {
+          "$ref": "#/$defs/severity"
+        },
+        "unapproved-value": {
+          "$ref": "#/$defs/severity"
+        },
+        "insufficient_evidence": {
+          "$ref": "#/$defs/severity"
+        }
+      },
+      "additionalProperties": false
+    },
+    "rule_severity_map": {
+      "type": "object",
+      "description": "Optional per-rule overrides mapping drift classification types to Findings Envelope v0 severities.",
+      "minProperties": 1,
+      "properties": {
+        "changed-value": {
+          "$ref": "#/$defs/severity"
+        },
+        "removed-control": {
+          "$ref": "#/$defs/severity"
+        },
+        "added-control": {
+          "$ref": "#/$defs/severity"
+        },
+        "unapproved-value": {
+          "$ref": "#/$defs/severity"
+        },
+        "insufficient_evidence": {
+          "$ref": "#/$defs/severity"
+        }
+      },
+      "additionalProperties": false
+    },
     "rule": {
       "type": "object",
       "properties": {
@@ -77,6 +149,14 @@
           "minItems": 1,
           "uniqueItems": true,
           "description": "Allowed JSON values (strict JSON type equality)."
+        },
+        "severity": {
+          "$ref": "#/$defs/severity",
+          "description": "Optional per-rule severity overriding baseline severity_map for this pointer."
+        },
+        "severity_map": {
+          "$ref": "#/$defs/rule_severity_map",
+          "description": "Optional per-rule drift-type severity overrides (highest precedence)."
         },
         "description": {
           "type": "string",
