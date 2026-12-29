@@ -34,6 +34,7 @@ def test_cli_exit_0_no_drift() -> None:
         str(FIXTURES / "snapshot_clean.json"),
         "--baseline",
         str(FIXTURES / "baseline_basic.json"),
+        "--raw",
     )
     assert res.returncode == 0
     assert res.stderr == b""
@@ -58,6 +59,7 @@ def test_cli_exit_1_drift_byte_identical_repeated_runs(tmp_path: Path) -> None:
             snap,
             "--baseline",
             base,
+            "--raw",
             "--out",
             str(out1),
         ],
@@ -74,6 +76,7 @@ def test_cli_exit_1_drift_byte_identical_repeated_runs(tmp_path: Path) -> None:
             snap,
             "--baseline",
             base,
+            "--raw",
             "--out",
             str(out2),
         ],
@@ -97,6 +100,7 @@ def test_cli_stdin_support() -> None:
         "-",
         "--baseline",
         str(FIXTURES / "baseline_basic.json"),
+        "--raw",
         stdin_bytes=snap_bytes,
     )
     assert res.returncode == 1
@@ -123,6 +127,7 @@ def test_cli_credential_guard_exit_2_without_leaking_value(tmp_path: Path) -> No
         str(bad_snap),
         "--baseline",
         str(FIXTURES / "baseline_basic.json"),
+        "--raw",
         "--out",
         str(out_file),
     )
@@ -159,6 +164,7 @@ def test_cli_malformed_inputs_exit_2(tmp_path: Path, bad_content: str) -> None:
         str(bad_file),
         "--baseline",
         str(FIXTURES / "baseline_basic.json"),
+        "--raw",
     )
     assert res.returncode == 2
     err = json.loads(res.stderr.decode("utf-8"))
@@ -194,6 +200,7 @@ def test_cli_invalid_ingested_at_exit_2(bad_ts: str) -> None:
         str(FIXTURES / "snapshot_clean.json"),
         "--baseline",
         str(FIXTURES / "baseline_basic.json"),
+        "--raw",
         "--ingested-at",
         bad_ts,
     )
