@@ -15,8 +15,10 @@ from config_drift_detector.model import (
     InputError,
     _reject_unpaired_surrogates,
     reject_credential_keys,
+    reject_symlink_or_reparse_point,
     strict_json_loads,
 )
+from config_drift_detector.windows_gpo import WindowsGpoAdapter
 
 MAX_DEPTH = MAX_JSON_DEPTH
 
@@ -70,8 +72,10 @@ def _read_utf8_source(path: str | Path, *, source_label: str = "input") -> str:
         except OSError as exc:
             raise InputError(f"Cannot read {source_label}: {exc}") from exc
 
+    target = Path(path)
+    reject_symlink_or_reparse_point(target, source_label=source_label)
     try:
-        return Path(path).read_text(encoding="utf-8")
+        return target.read_bytes().decode("utf-8")
     except UnicodeDecodeError as exc:
         raise InputError(f"{source_label} is not valid UTF-8") from exc
     except OSError as exc:
@@ -291,6 +295,7 @@ class YamlAdapter:
 
 _ADAPTER_REGISTRY: dict[str, Adapter] = {
     "json": JsonAdapter(),
+    "windows-gpo": WindowsGpoAdapter(),
     "yaml": YamlAdapter(),
 }
 

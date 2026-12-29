@@ -55,10 +55,11 @@ def _run_cbdd(
 
 def test_adapter_registry_and_protocol() -> None:
     adapters = list_adapters()
-    assert [a.name for a in adapters] == ["json", "yaml"]
+    assert [a.name for a in adapters] == ["json", "windows-gpo", "yaml"]
     for adapter in adapters:
         assert isinstance(adapter, Adapter)
-        assert adapter.extensions
+        if adapter.name != "windows-gpo":
+            assert adapter.extensions
         assert adapter.capture_guidance.strip()
 
     assert isinstance(get_adapter("json"), JsonAdapter)

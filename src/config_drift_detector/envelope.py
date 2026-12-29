@@ -318,7 +318,9 @@ def build_envelope(
                 "output_dialect": OUTPUT_DIALECT,
                 "version": __version__,
             },
-            "severity": DEFAULT_SEVERITY,
+            "severity": (
+                record.severity if record.severity is not None else DEFAULT_SEVERITY
+            ),
             "timestamps": {
                 "ingested_at": normalized_ingested_at,
             },

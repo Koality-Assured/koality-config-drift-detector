@@ -1,0 +1,20 @@
+{
+  "audit_policy": {
+    "Account Logon": {
+      "Credential Validation": "Failure"
+    },
+    "Detailed Tracking": {
+      "Process Creation": ["Success", "Invalid"]
+    },
+    "Logon/Logoff": {
+      "Logon": "Success and Failure"
+    }
+  },
+  "security_options": {
+    "defender_realtime_monitoring": true,
+    "firewall_domain_enabled": true,
+    "firewall_public_enabled": false,
+    "lsa_protection_enabled": "enabled",
+    "uac_enabled": false
+  }
+}

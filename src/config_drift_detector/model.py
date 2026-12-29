@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import stat
 import sys
 from pathlib import Path
 from typing import Any
@@ -180,6 +182,50 @@ def strict_json_loads(raw: str, *, source_label: str = "input") -> dict[str, Any
     return value
 
 
+def _is_reparse_point(st: os.stat_result) -> bool:
+    """Return True when an ``lstat`` result is a symlink or Windows reparse point."""
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    file_attrs = getattr(st, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return bool(reparse_flag and (file_attrs & reparse_flag))
+
+
+def reject_symlink_or_reparse_point(path: Path, *, source_label: str = "input") -> None:
+    """Fail closed if ``path`` is a symlink, NTFS junction/reparse point, or non-regular file.
+
+    On Windows, ancestor directories of the target path are also inspected for NTFS
+    junctions / reparse points using ``os.path.abspath`` (without resolving links).
+    """
+    try:
+        target_stat = os.lstat(path)
+    except FileNotFoundError:
+        return  # Let subsequent open raise the standard cannot-read InputError.
+    except OSError as exc:
+        raise InputError(f"Cannot inspect {source_label} path: {exc}") from exc
+
+    if _is_reparse_point(target_stat):
+        raise InputError(
+            f"Refusing to read {source_label} through a symlink or reparse point"
+        )
+    if not stat.S_ISREG(target_stat.st_mode):
+        raise InputError(f"{source_label} path must be a regular file")
+
+    if os.name == "nt":
+        abs_path = Path(os.path.abspath(str(path)))
+        for ancestor in abs_path.parents:
+            if ancestor == ancestor.parent:
+                continue
+            try:
+                anc_stat = os.lstat(ancestor)
+            except OSError as exc:
+                raise InputError(f"Cannot inspect {source_label} path: {exc}") from exc
+            if _is_reparse_point(anc_stat):
+                raise InputError(
+                    f"Refusing to read {source_label} through a symlink or reparse point"
+                )
+
+
 def load_config_file(path: str, *, source_label: str = "input") -> dict[str, Any]:
     """Load and validate a canonical JSON config object from disk or stdin (``-``)."""
     if not path or "\x00" in path:
@@ -193,8 +239,10 @@ def load_config_file(path: str, *, source_label: str = "input") -> dict[str, Any
         except OSError as exc:
             raise InputError(f"Cannot read {source_label}: {exc}") from exc
     else:
+        target = Path(path)
+        reject_symlink_or_reparse_point(target, source_label=source_label)
         try:
-            raw = Path(path).read_text(encoding="utf-8")
+            raw = target.read_bytes().decode("utf-8")
         except UnicodeDecodeError as exc:
             raise InputError(f"{source_label} is not valid UTF-8") from exc
         except OSError as exc:

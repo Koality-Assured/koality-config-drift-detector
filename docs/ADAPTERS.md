@@ -2,19 +2,20 @@
 
 `cbdd` normalizes every supported input format into one canonical JSON-compatible mapping through a narrow pluggable adapter contract ([`src/config_drift_detector/adapters.py`](../src/config_drift_detector/adapters.py)). Downstream diffing, baseline evaluation, credential guards, and Findings Envelope v0 emission never depend on the source serialization format.
 
-> **Scope note:** Generic `json` and `yaml` adapters ship in Slice 2. Format-specific adapters (starting with Windows/GPO parity port) are planned for subsequent slices.
+> **Scope note:** Generic `json` and `yaml` adapters plus the ported `windows-gpo` adapter ship in Slice 2. Additional format-specific adapters (nginx, k8s manifests, cloud resource JSON) are planned for subsequent slices.
 
 ## Registered Adapters
 
 | Adapter | Extensions | Loader & Guards |
 | --- | --- | --- |
-| `json` | `.json` | Strict RFC 8259 loader (`strict_json_loads`): rejects `NaN`/`Infinity`/`-Infinity`, overflowing numbers, duplicate keys, unpaired UTF-16 surrogates, nesting > `128`, non-object roots, and credential-looking keys. |
-| `yaml` | `.yaml`, `.yml` | Strict `yaml.SafeLoader` subclass (`strict_yaml_loads`): single document only, mapping root only, rejects arbitrary tags (`!!python/*`, `!!binary`, `!!set`, `!!omap`, `!!pairs`), rejects anchors/aliases and `<<` merge keys, rejects duplicate keys, rejects non-string mapping keys, rejects non-finite floats (`.nan`/`.inf`/`-.inf`/overflows), rejects naive timestamps, rejects unpaired UTF-16 surrogates, rejects nesting > `128`, and rejects credential-looking keys. |
+| `json` | `.json` | Strict RFC 8259 loader (`strict_json_loads`): rejects `NaN`/`Infinity`/`-Infinity`, overflowing numbers, huge ints (> Python's digit limit), duplicate keys, unpaired UTF-16 surrogates, nesting > `128`, non-object roots, symlinks/NTFS junctions, and credential-looking keys. |
+| `yaml` | `.yaml`, `.yml` | Strict `yaml.SafeLoader` subclass (`strict_yaml_loads`): single document only, mapping root only, rejects arbitrary tags (`!!python/*`, `!!binary`, `!!set`, `!!omap`, `!!pairs`), rejects anchors/aliases and `<<` merge keys, rejects duplicate keys, rejects non-string mapping keys, rejects non-finite floats (`.nan`/`.inf`/`-.inf`/overflows), rejects naive timestamps, rejects unpaired UTF-16 surrogates, rejects nesting > `128`, rejects symlinks/NTFS junctions, and rejects credential-looking keys. |
+| `windows-gpo` | *(explicit `--adapter windows-gpo`)* | Strict RFC 8259 JSON loader + Windows/GPO/host-security normalizer (`src/config_drift_detector/windows_gpo.py`): inherits all `json` guards (including `reject_credential_keys` and symlink/NTFS junction rejection), resolves documented AD/GPO/host/audit candidate paths into canonical `ad`, `host`, and `audit` sections, strips only allow-listed capture-time fields (default-deny for all others), and preserves reference `unknown`/`insufficient_evidence` semantics and severities (`high`/`medium`). |
 
 Adapter selection for `cbdd detect`:
 
 - File paths auto-detect by case-insensitive suffix (`.json`, `.yaml`, `.yml`).
-- Pass `--adapter json` or `--adapter yaml` to override extension detection.
+- Pass `--adapter json`, `--adapter yaml`, or `--adapter windows-gpo` to select an adapter explicitly (`windows-gpo` always requires `--adapter windows-gpo` so `.json` remains mapped to the generic `json` adapter).
 - Reading a snapshot from stdin (`-`) has no extension, so `--adapter` is required.
 
 ## Avoiding Nondeterministic Fields in Snapshots
@@ -61,6 +62,37 @@ Example sanitized capture:
 ```bash
 my-tool export-config --format yaml --no-anchors --exclude-timestamps \
   > snapshot.yaml
+```
+
+## Snapshot-Capture Guidance: `windows-gpo` Adapter
+
+The `windows-gpo` adapter ports the fixture-only evaluation semantics of `ai-router` `scripts/windows-security/` (`evaluate_ad_gpo_snapshot.py` and `evaluate_host_security.py`) into the canonical `cbdd` model. It is strictly offline: it never connects to a domain controller, invokes PowerShell, handles credentials, or modifies policy.
+
+- **Export format:** A single UTF-8 RFC 8259 JSON object containing AD/GPO settings (`controls`, `group_policy`, `password_policy`, `account_lockout`, `domain`), Windows host settings (`controls`, `security_options`, `settings`), advanced audit policy (`audit_policy` or `controls.audit_policy`), or any combination of those.
+- **Candidate-path alias resolution (reference precedence):**
+  - AD/GPO password policy: `controls.<name>` → `group_policy.password_policy.<name>` → `group_policy.password_policy.<alias>` (`min_length`, `history_count`) → `password_policy.<name>` → `password_policy.<alias>` → `domain.<name>`.
+  - AD/GPO lockout policy: `controls.<name>` → `group_policy.account_lockout.<name>` → `account_lockout.<name>` → `domain.<name>`.
+  - Other AD/GPO controls: `controls.<name>` → `group_policy.<name>` → `domain.<name>`.
+  - Host security booleans: `controls.<name>` → `security_options.<name>` → `settings.<name>`.
+  - Audit policy: `audit_policy` → `controls.audit_policy` (case-insensitive category and subcategory lookup; matches the reference script by stopping at top-level `audit_policy` if present even when empty).
+- **Legacy `group_policy.password.*` collision (exit `2`):** Because `reject_credential_keys` forbids any object key matching `password` (case-insensitive), legacy `group_policy.password.*` exports are intentionally rejected with exit code `2` (pointer `/group_policy/password`, zero value leakage). Export password policy controls under `group_policy.password_policy.*`, `password_policy.*`, `controls.*`, or `domain.*` instead.
+- **Default-deny nondeterministic timestamp allow-list:** Only these explicitly declared capture-time paths are validated (timezone-aware RFC 3339) and stripped at load so re-captures remain byte-identical:
+  - `captured_at`, `exported_at`, `generated_at`, `timestamp`
+  - `metadata.captured_at`, `metadata.exported_at`, `metadata.generated_at`, `metadata.timestamp`
+  - Naive timestamps without a timezone offset (or non-string values) in those fields fail closed with exit code `2`.
+  - All other timestamp-like fields (for example `last_modified`, `when_changed`, or `metadata.run_id`) are **not** stripped and remain preserved under `unmapped`.
+- **Value normalization & `insufficient_evidence`:**
+  - `required` AD settings (`ldap_signing`, `ldap_channel_binding`, `smb_signing`, `ntlm_restriction`) trim and casefold strings (`"  Required  "` → `"required"`).
+  - Audit policy values normalize strings (`"Success & Failure"` → `"success and failure"`) and `Success`/`Failure` string lists (`["Failure", "Success"]` → `"success and failure"`).
+  - Missing controls are never guessed (left absent → `change_type: "removed"`, `ext_drift_status: "insufficient_evidence"`). Invalid evidence value types (e.g., string for a numeric rule or unknown audit list) remain preserved and are flagged `ext_drift_status: "insufficient_evidence"`.
+- **Non-universal baseline posture:** [`examples/windows-gpo-baseline-template.json`](../examples/windows-gpo-baseline-template.json) is a synthetic example template only, not a CIS or universal compliance baseline. Consumers commit their own versioned baselines declaring an explicit `baseline_profile`.
+
+Example sanitized invocation:
+
+```bash
+cbdd detect tests/fixtures/windows_ad_gpo_compliant.json \
+  --adapter windows-gpo \
+  --baseline examples/windows-gpo-baseline-template.json
 ```
 
 ## Canonical Equivalence Guarantee

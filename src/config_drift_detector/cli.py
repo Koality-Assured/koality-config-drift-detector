@@ -26,6 +26,7 @@ from config_drift_detector.model import (
     InputError,
     load_config_file,
 )
+from config_drift_detector.windows_gpo import annotate_windows_gpo_records
 
 
 class _StrictArgumentParser(argparse.ArgumentParser):
@@ -121,7 +122,7 @@ def _build_parser() -> _StrictArgumentParser:
     adapter_names = tuple(adapter.name for adapter in list_adapters())
     detect_parser = subparsers.add_parser(
         "detect",
-        help="Detect drift using a registered adapter (json/yaml) against a versioned baseline.",
+        help="Detect drift using a registered adapter (json/yaml/windows-gpo) against a versioned baseline.",
     )
     detect_parser.add_argument(
         "snapshot",
@@ -235,6 +236,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 source_label="snapshot",
             )
             records = evaluate_baseline(baseline_v1, snapshot, as_of=as_of_date)
+            if (
+                args.adapter is not None
+                and args.adapter.strip().casefold() == "windows-gpo"
+            ):
+                records = annotate_windows_gpo_records(records)
             envelope = build_envelope(
                 records,
                 snapshot_path=args.snapshot,

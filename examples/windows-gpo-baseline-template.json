@@ -1,0 +1,122 @@
+{
+  "$schema": "https://koality-assured.github.io/koality-config-drift-detector/schemas/baseline-v1.schema.json",
+  "baseline_version": "1.0.0",
+  "baseline_profile": "example-windows-gpo-synthetic",
+  "description": "Synthetic example template illustrating Windows/GPO and host-security rules for the windows-gpo adapter. Not a CIS or universal compliance baseline.",
+  "rules": {
+    "/ad/account_lockout_duration_minutes": {
+      "description": "Synthetic example minimum account lockout duration in minutes.",
+      "minimum": 15
+    },
+    "/ad/account_lockout_threshold": {
+      "description": "Synthetic example inclusive account lockout threshold range.",
+      "minimum": 1,
+      "maximum": 10
+    },
+    "/ad/ldap_channel_binding": {
+      "description": "Synthetic example required/enabled setting (normalized lowercase).",
+      "enum": [true, "required", "enabled", "enforced"]
+    },
+    "/ad/ldap_signing": {
+      "description": "Synthetic example required/enabled setting (normalized lowercase).",
+      "enum": [true, "required", "enabled", "enforced"]
+    },
+    "/ad/ntlm_restriction": {
+      "description": "Synthetic example required/enabled setting (normalized lowercase).",
+      "enum": [true, "required", "enabled", "enforced"]
+    },
+    "/ad/password_history_count": {
+      "description": "Synthetic example minimum password history count.",
+      "minimum": 24
+    },
+    "/ad/password_min_length": {
+      "description": "Synthetic example minimum password length.",
+      "minimum": 14
+    },
+    "/ad/protected_users_group_present": {
+      "description": "Synthetic example boolean control.",
+      "expected": true
+    },
+    "/ad/recycle_bin_enabled": {
+      "description": "Synthetic example boolean control.",
+      "expected": true
+    },
+    "/ad/smb_signing": {
+      "description": "Synthetic example required/enabled setting (normalized lowercase).",
+      "enum": [true, "required", "enabled", "enforced"]
+    },
+    "/ad/sysvol_dfrs_enabled": {
+      "description": "Synthetic example boolean control.",
+      "expected": true
+    },
+    "/ad/windows_laps_enabled": {
+      "description": "Synthetic example boolean control.",
+      "expected": true
+    },
+    "/audit/Account Logon/Credential Validation": {
+      "description": "Synthetic example advanced audit policy expectation.",
+      "expected": "success and failure"
+    },
+    "/audit/Account Management/User Account Management": {
+      "description": "Synthetic example advanced audit policy expectation.",
+      "expected": "success and failure"
+    },
+    "/audit/Detailed Tracking/Process Creation": {
+      "description": "Synthetic example advanced audit policy expectation.",
+      "expected": "success"
+    },
+    "/audit/Logon~1Logoff/Account Lockout": {
+      "description": "Synthetic example advanced audit policy expectation (RFC 6901 ~1 escape).",
+      "expected": "failure"
+    },
+    "/audit/Logon~1Logoff/Logon": {
+      "description": "Synthetic example advanced audit policy expectation (RFC 6901 ~1 escape).",
+      "expected": "success and failure"
+    },
+    "/audit/Policy Change/Audit Policy Change": {
+      "description": "Synthetic example advanced audit policy expectation.",
+      "expected": "success and failure"
+    },
+    "/host/credential_guard": {
+      "description": "Synthetic example host security boolean control.",
+      "expected": true
+    },
+    "/host/defender_realtime_monitoring": {
+      "description": "Synthetic example host security boolean control.",
+      "expected": true
+    },
+    "/host/firewall_domain": {
+      "description": "Synthetic example host security boolean control.",
+      "expected": true
+    },
+    "/host/firewall_private": {
+      "description": "Synthetic example host security boolean control.",
+      "expected": true
+    },
+    "/host/firewall_public": {
+      "description": "Synthetic example host security boolean control.",
+      "expected": true
+    },
+    "/host/lsa_protection": {
+      "description": "Synthetic example host security boolean control.",
+      "expected": true
+    },
+    "/host/smb1_disabled": {
+      "description": "Synthetic example host security boolean control.",
+      "expected": true
+    },
+    "/host/smb_signing": {
+      "description": "Synthetic example host security boolean control.",
+      "expected": true
+    },
+    "/host/uac_admin_approval_mode": {
+      "description": "Synthetic example host security boolean control.",
+      "expected": true
+    },
+    "/host/uac_enabled": {
+      "description": "Synthetic example host security boolean control.",
+      "expected": true
+    }
+  },
+  "accept_list": []
+}
