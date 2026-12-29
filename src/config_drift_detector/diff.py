@@ -16,6 +16,10 @@ class DriftRecord:
     change_type: str  # "changed" | "removed" | "added"
     expected: Any
     observed: Any
+    status: str | None = None
+    accept_expired: bool = False
+    accept_owner: str | None = None
+    accept_expires_at: str | None = None
 
 
 def _diff_values(

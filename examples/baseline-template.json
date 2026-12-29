@@ -1,0 +1,35 @@
+{
+  "$schema": "https://koality-assured.github.io/koality-config-drift-detector/schemas/baseline-v1.schema.json",
+  "baseline_version": "1.0.0",
+  "baseline_profile": "example-generic-app-config-synthetic",
+  "description": "Synthetic example template illustrating baseline-v1 syntax only. Not a CIS or universal compliance baseline.",
+  "rules": {
+    "/annotations/app~1tier": {
+      "description": "Example RFC 6901 escaped pointer requiring exact string match.",
+      "expected": "backend"
+    },
+    "/enabled": {
+      "description": "Strict boolean match (integer 1 does not satisfy true).",
+      "expected": true
+    },
+    "/ports/https": {
+      "description": "Enumerated allowed TLS listener ports.",
+      "enum": [443, 8443]
+    },
+    "/retries": {
+      "description": "Inclusive numeric bounds check.",
+      "minimum": 1,
+      "maximum": 5
+    }
+  },
+  "accept_list": [
+    {
+      "pointer": "/annotations/app~1tier",
+      "expected": "backend",
+      "observed": "frontend",
+      "owner": "example-platform-team",
+      "justification": "Synthetic temporary migration exception demonstrating required accept-list metadata.",
+      "expires_at": "2027-06-30"
+    }
+  ]
+}

@@ -20,12 +20,12 @@
 
 ---
 
-## Status: Slice 0 (Foundation)
+## Status: Slices 0 & 1 (Foundation + Baseline Format)
 
-This repository implements **Slice 0** of `koality-config-drift-detector`:
+This repository implements **Slice 0** and **Slice 1** of `koality-config-drift-detector`:
 
 - **Canonical config model & strict RFC 8259 JSON loader** (`src/config_drift_detector/model.py`):
-  - Rejects `NaN`, `Infinity`, and `-Infinity` (`parse_constant`).
+  - Rejects `NaN`, `Infinity`, and `-Infinity` (`parse_constant`), overflowing numbers such as `1e999` (`parse_float`), and unpaired UTF-16 surrogates.
   - Rejects duplicate object keys at any nesting depth (`object_pairs_hook`).
   - Enforces `MAX_JSON_DEPTH = 128` via iterative pre-scan (strings/escapes ignored) plus `RecursionError` handling.
   - Fails closed with exit code `2` on credential-looking keys (`password`, `passphrase`, `secret`, `token`, `access_token`, `refresh_token`, `client_secret`, `private_key`, `api_key`, `credential`), reporting only the RFC 6901 pointer path and never echoing raw values.
@@ -39,10 +39,17 @@ This repository implements **Slice 0** of `koality-config-drift-detector`:
   - Computes deterministic 64-hex SHA-256 `evidence_hash` and `finding_id` values; defaults `timestamps.ingested_at` to the UTC epoch sentinel `1970-01-01T00:00:00Z`.
   - Sets `location.path` to the normalized snapshot path without fabricating `start_line`.
   - Serializes deterministically with sorted keys, 2-space indent, LF line endings, and trailing newline.
+- **Versioned baseline v1 schema & accept-list evaluator** (`schemas/baseline-v1.schema.json`, `src/config_drift_detector/baseline.py`):
+  - Enforces required `baseline_version` (`"1"` or semver `"1.x.y"`), required `baseline_profile`, RFC 6901 `rules` (`expected`, `minimum`, `maximum`, `enum`), and time-bounded `accept_list` entries (`owner`, `justification`, `expires_at`).
+  - Validates baselines against Draft 2020-12 schema plus strict `\A...\Z` regex checks, calendar date checks, `minimum <= maximum`, and decoded pointer credential-key guards.
+  - Active accept-list entries (`expires_at >= as_of`) suppress matching drift; expired entries (`expires_at < as_of`) emit findings flagged `ext_drift_status: "insufficient_evidence"` and `ext_drift_accept_expired: true`.
+  - Ships authoring guide ([`docs/BASELINE.md`](docs/BASELINE.md)) and synthetic example template ([`examples/baseline-template.json`](examples/baseline-template.json)) — no bundled CIS-derived starter baselines.
 - **`cbdd` CLI** (`src/config_drift_detector/cli.py`):
   - Offline only: no LLM calls, no network calls, no credential handling.
+  - `cbdd diff` requires a versioned `baseline-v1` document by default (unversioned baselines exit `2`); pass `--raw` for Slice 0 plain JSON-tree diff.
+  - `cbdd validate-baseline` checks schema conformance, safety guards, and expired accept-list counts.
 
-Capabilities planned for **Slices 1–4** (versioned baseline schema & accept-lists, pluggable YAML/Windows/GPO adapters, baseline-derived severity mapping, and GHCR release packaging) are **not implemented yet** — see [Roadmap](#roadmap) below.
+Capabilities planned for **Slices 2–4** (pluggable YAML/Windows/GPO adapters, baseline-derived severity mapping, and GHCR release packaging) are **not implemented yet** — see [Roadmap](#roadmap) below.
 
 ## Install
 
@@ -57,14 +64,20 @@ python -m pip install -e ".[dev]"
 ## CLI Usage
 
 ```bash
-# Compare a snapshot against a baseline (writes envelope v0 JSON to stdout)
-cbdd diff snapshot.json --baseline baseline.json
+# Validate a versioned baseline-v1 document
+cbdd validate-baseline examples/baseline-template.json --as-of 2026-12-29
+
+# Evaluate a snapshot against a versioned baseline (default mode; writes envelope v0 JSON)
+cbdd diff snapshot.json --baseline examples/baseline-template.json --as-of 2026-12-29
+
+# Slice 0 raw JSON-tree diff against an unversioned plain config object
+cbdd diff snapshot.json --baseline plain-config.json --raw
 
 # Write output to a file with an explicit RFC 3339 UTC timestamp
-cbdd diff snapshot.json --baseline baseline.json --out drift.json --ingested-at 2026-12-28T12:00:00Z
+cbdd diff snapshot.json --baseline examples/baseline-template.json --as-of 2026-12-29 --out drift.json --ingested-at 2026-12-29T12:00:00Z
 
 # Read snapshot from stdin
-cat snapshot.json | cbdd diff - --baseline baseline.json
+cat snapshot.json | cbdd diff - --baseline examples/baseline-template.json --as-of 2026-12-29
 ```
 
 `python -m config_drift_detector.cli` accepts the exact same arguments.
@@ -73,26 +86,32 @@ cat snapshot.json | cbdd diff - --baseline baseline.json
 
 | Code | Meaning |
 | --- | --- |
-| `0` | No drift detected (valid empty `findings: []` envelope written) |
-| `1` | Drift detected (valid envelope with normalized drift findings written) |
-| `2` | Usage, input, JSON, depth, duplicate-key, or credential-guard error (machine-readable JSON error on stderr; no output file written) |
+| `0` | No drift detected (valid empty `findings: []` envelope written) or valid baseline (`validate-baseline`) |
+| `1` | Drift detected (valid envelope with normalized drift findings written, including expired accept-list entries) |
+| `2` | Usage, input, baseline-schema, JSON, depth, duplicate-key, or credential-guard error (machine-readable JSON error on stderr; no output file written) |
 
 ## Envelope v0 Mapping
 
 Each drift record becomes one finding conforming to [`schemas/findings-envelope-v0.schema.json`](schemas/findings-envelope-v0.schema.json):
 
-| Field | Value in Slice 0 |
+| Field | Value in Slices 0 & 1 |
 | --- | --- |
 | `rule_id` | `config-drift.<change_type>` (`changed` / `removed` / `added`) |
 | `rule_version` | Package version (`0.1.0`) |
-| `severity` | `"medium"` (Slice 0 default; Slice 3 derives severity from baseline rules) |
+| `severity` | `"medium"` (default; Slice 3 derives severity from baseline rules) |
 | `confidence` | `"high"` |
 | `location.path` | Normalized POSIX snapshot path (`"stdin"` when reading from `-`); no fake `start_line` |
 | `timestamps.ingested_at` | `--ingested-at` normalized to RFC 3339 UTC, or `1970-01-01T00:00:00Z` |
 | `ext_drift_pointer` | RFC 6901 JSON Pointer |
 | `ext_drift_change_type` | `"changed"`, `"removed"`, or `"added"` |
-| `ext_drift_expected` | Baseline value (`null` when `added`) |
+| `ext_drift_expected` | Baseline value or constraint summary (`null` when `added`) |
 | `ext_drift_observed` | Snapshot value (`null` when `removed`) |
+| `ext_drift_baseline_version` | Envelope-level version string (v1 baseline mode only) |
+| `ext_drift_baseline_profile` | Envelope-level declared profile string (v1 baseline mode only) |
+| `ext_drift_status` | `"insufficient_evidence"` when an expired accept-list entry matched |
+| `ext_drift_accept_expired` | `true` when an expired accept-list entry matched |
+| `ext_drift_accept_owner` | Owner of the matched expired accept-list entry |
+| `ext_drift_accept_expires_at` | Expiry date (`YYYY-MM-DD`) of the matched expired accept-list entry |
 
 ## Development & Checks
 
@@ -107,7 +126,7 @@ pytest tests
 | Slice | Scope | Status |
 | --- | --- | --- |
 | Slice 0 | Canonical model, RFC 6901 diff engine, strict JSON & credential guards, envelope v0 emitter, `cbdd diff` CLI, golden tests | **Implemented** |
-| Slice 1 | Versioned baseline schema (`baseline_version`) and time-bounded accept-lists | Planned |
+| Slice 1 | Versioned baseline schema (`baseline_version`), rule constraints, time-bounded accept-lists, `cbdd validate-baseline`, authoring guide | **Implemented** |
 | Slice 2 | Pluggable adapter architecture (generic YAML, Windows/GPO parity port) | Planned |
 | Slice 3 | Baseline-derived severity classification and `insufficient_evidence` propagation | Planned |
 | Slice 4 | Offline GHCR container release and reproducible tagged builds | Planned |

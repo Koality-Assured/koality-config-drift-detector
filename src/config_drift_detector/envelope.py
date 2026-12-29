@@ -269,6 +269,8 @@ def build_envelope(
     *,
     snapshot_path: str,
     ingested_at: str | None = None,
+    baseline_version: str | None = None,
+    baseline_profile: str | None = None,
 ) -> dict[str, Any]:
     """Convert drift records into a validated findings envelope v0 dict."""
     location_path = normalize_location_path(snapshot_path)
@@ -291,34 +293,45 @@ def build_envelope(
             location=location,
             evidence_hash=evidence_hash,
         )
-        findings.append(
-            {
-                "confidence": DEFAULT_CONFIDENCE,
-                "envelope_version": ENVELOPE_VERSION,
-                "evidence_hash": evidence_hash,
-                "ext_drift_change_type": record.change_type,
-                "ext_drift_expected": record.expected,
-                "ext_drift_observed": record.observed,
-                "ext_drift_pointer": record.pointer,
-                "finding_id": finding_id,
-                "location": location,
-                "message": (
-                    f"Configuration drift ({record.change_type}) at {record.pointer}"
-                ),
-                "rule_id": rule_id,
-                "rule_version": rule_version,
-                "scanner": {
-                    "dialect_version": DIALECT_VERSION,
-                    "name": ENGINE_NAME,
-                    "output_dialect": OUTPUT_DIALECT,
-                    "version": __version__,
-                },
-                "severity": DEFAULT_SEVERITY,
-                "timestamps": {
-                    "ingested_at": normalized_ingested_at,
-                },
-            }
-        )
+        message = f"Configuration drift ({record.change_type}) at {record.pointer}"
+        if record.accept_expired:
+            message = (
+                f"{message} (expired accept-list entry for {record.accept_owner}, "
+                f"expired {record.accept_expires_at})"
+            )
+        finding: dict[str, Any] = {
+            "confidence": DEFAULT_CONFIDENCE,
+            "envelope_version": ENVELOPE_VERSION,
+            "evidence_hash": evidence_hash,
+            "ext_drift_change_type": record.change_type,
+            "ext_drift_expected": record.expected,
+            "ext_drift_observed": record.observed,
+            "ext_drift_pointer": record.pointer,
+            "finding_id": finding_id,
+            "location": location,
+            "message": message,
+            "rule_id": rule_id,
+            "rule_version": rule_version,
+            "scanner": {
+                "dialect_version": DIALECT_VERSION,
+                "name": ENGINE_NAME,
+                "output_dialect": OUTPUT_DIALECT,
+                "version": __version__,
+            },
+            "severity": DEFAULT_SEVERITY,
+            "timestamps": {
+                "ingested_at": normalized_ingested_at,
+            },
+        }
+        if record.status is not None:
+            finding["ext_drift_status"] = record.status
+        if record.accept_expired:
+            finding["ext_drift_accept_expired"] = True
+        if record.accept_owner is not None:
+            finding["ext_drift_accept_owner"] = record.accept_owner
+        if record.accept_expires_at is not None:
+            finding["ext_drift_accept_expires_at"] = record.accept_expires_at
+        findings.append(finding)
 
     findings.sort(
         key=lambda f: (
@@ -340,6 +353,10 @@ def build_envelope(
             "version": PACK_VERSION,
         },
     }
+    if baseline_version is not None:
+        envelope["ext_drift_baseline_version"] = baseline_version
+    if baseline_profile is not None:
+        envelope["ext_drift_baseline_profile"] = baseline_profile
 
     errors = validate_envelope(envelope)
     if errors:

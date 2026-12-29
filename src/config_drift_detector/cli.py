@@ -9,6 +9,13 @@ from pathlib import Path
 from typing import NoReturn, Sequence
 
 from config_drift_detector import __version__
+from config_drift_detector.baseline import (
+    evaluate_baseline,
+    expired_accept_entries,
+    load_baseline_file,
+    parse_iso_date,
+    today_utc,
+)
 from config_drift_detector.diff import diff_configs
 from config_drift_detector.envelope import build_envelope, serialize_envelope
 from config_drift_detector.model import (
@@ -66,9 +73,10 @@ def _build_parser() -> _StrictArgumentParser:
     )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
+
     diff_parser = subparsers.add_parser(
         "diff",
-        help="Compare a JSON config snapshot against a JSON baseline.",
+        help="Compare a JSON config snapshot against a versioned baseline (or --raw tree).",
     )
     diff_parser.add_argument(
         "snapshot",
@@ -78,6 +86,22 @@ def _build_parser() -> _StrictArgumentParser:
         "--baseline",
         required=True,
         help="Path to the baseline JSON file (or '-' for stdin).",
+    )
+    diff_parser.add_argument(
+        "--raw",
+        action="store_true",
+        help=(
+            "Use Slice 0 raw JSON-tree diff instead of requiring a versioned "
+            "baseline-v1 document."
+        ),
+    )
+    diff_parser.add_argument(
+        "--as-of",
+        default=None,
+        help=(
+            "Optional UTC date (YYYY-MM-DD) for deterministic accept-list expiry "
+            "evaluation (defaults to current UTC date)."
+        ),
     )
     diff_parser.add_argument(
         "--out",
@@ -92,27 +116,85 @@ def _build_parser() -> _StrictArgumentParser:
             "(defaults to 1970-01-01T00:00:00Z)."
         ),
     )
+
+    validate_parser = subparsers.add_parser(
+        "validate-baseline",
+        help="Validate a versioned baseline-v1 JSON file against the schema and safety guards.",
+    )
+    validate_parser.add_argument(
+        "baseline",
+        help="Path to the baseline JSON file (or '-' for stdin).",
+    )
+    validate_parser.add_argument(
+        "--as-of",
+        default=None,
+        help=(
+            "Optional UTC date (YYYY-MM-DD) for reporting expired accept-list entries "
+            "(defaults to current UTC date)."
+        ),
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entry point returning 0 (no drift), 1 (drift found), or 2 (error)."""
+    """CLI entry point returning 0 (no drift / valid), 1 (drift found), or 2 (error)."""
     parser = _build_parser()
     try:
         args = parser.parse_args(argv)
         if args.command == "diff":
             if args.snapshot == "-" and args.baseline == "-":
                 raise InputError("Cannot read both snapshot and baseline from stdin")
-            baseline = load_config_file(args.baseline, source_label="baseline")
-            snapshot = load_config_file(args.snapshot, source_label="snapshot")
-            records = diff_configs(baseline, snapshot)
-            envelope = build_envelope(
-                records,
-                snapshot_path=args.snapshot,
-                ingested_at=args.ingested_at,
-            )
+            if args.raw:
+                if args.as_of is not None:
+                    raise InputError("--as-of cannot be used with --raw")
+                baseline_obj = load_config_file(args.baseline, source_label="baseline")
+                snapshot = load_config_file(args.snapshot, source_label="snapshot")
+                records = diff_configs(baseline_obj, snapshot)
+                envelope = build_envelope(
+                    records,
+                    snapshot_path=args.snapshot,
+                    ingested_at=args.ingested_at,
+                )
+            else:
+                as_of_date = (
+                    today_utc()
+                    if args.as_of is None
+                    else parse_iso_date(args.as_of, field_label="--as-of")
+                )
+                baseline_v1 = load_baseline_file(args.baseline, source_label="baseline")
+                snapshot = load_config_file(args.snapshot, source_label="snapshot")
+                records = evaluate_baseline(baseline_v1, snapshot, as_of=as_of_date)
+                envelope = build_envelope(
+                    records,
+                    snapshot_path=args.snapshot,
+                    ingested_at=args.ingested_at,
+                    baseline_version=baseline_v1.baseline_version,
+                    baseline_profile=baseline_v1.baseline_profile,
+                )
             _write_output(serialize_envelope(envelope), args.out)
             return EXIT_DRIFT if records else EXIT_OK
+
+        if args.command == "validate-baseline":
+            as_of_date = (
+                today_utc()
+                if args.as_of is None
+                else parse_iso_date(args.as_of, field_label="--as-of")
+            )
+            baseline_v1 = load_baseline_file(args.baseline, source_label="baseline")
+            expired = expired_accept_entries(baseline_v1, as_of=as_of_date)
+            summary = {
+                "accept_list_count": len(baseline_v1.accept_list),
+                "as_of": as_of_date.isoformat(),
+                "baseline_profile": baseline_v1.baseline_profile,
+                "baseline_version": baseline_v1.baseline_version,
+                "expired_accept_entries": len(expired),
+                "expired_accept_pointers": [entry.pointer for entry in expired],
+                "ok": True,
+                "rule_count": len(baseline_v1.rules),
+            }
+            _write_output(serialize_envelope(summary), None)
+            return EXIT_OK
+
         raise InputError(f"Unsupported command: {args.command}")
     except InputError as exc:
         return _emit_error(str(exc))
