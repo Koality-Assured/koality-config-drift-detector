@@ -29,13 +29,14 @@ _DOS_RESERVED_NAMES = frozenset(
         "PRN",
         "AUX",
         "NUL",
+        "CLOCK$",
         "CONIN$",
         "CONOUT$",
-        *(f"COM{i}" for i in range(1, 10)),
+        *(f"COM{i}" for i in range(0, 10)),
         "COM\u00b9",
         "COM\u00b2",
         "COM\u00b3",
-        *(f"LPT{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(0, 10)),
         "LPT\u00b9",
         "LPT\u00b2",
         "LPT\u00b3",
@@ -108,25 +109,25 @@ def _reject_disallowed_unicode(root: Any) -> None:
         if isinstance(current, str):
             loc = pointer or "/"
             if _has_unpaired_surrogate(current):
-                raise InputError(f"Unpaired UTF-16 surrogate at {loc} is not allowed")
+                raise InputError(f"Unpaired UTF-16 surrogate at {loc!a} is not allowed")
             if has_disallowed_unicode(current):
                 raise InputError(
-                    f"Disallowed control or format Unicode character at {loc} is not allowed"
+                    f"Disallowed control or format Unicode character at {loc!a} is not allowed"
                 )
         elif isinstance(current, dict):
             for key, child in current.items():
                 if not isinstance(key, str):
                     loc = pointer or "/"
-                    raise InputError(f"Non-string object key at {loc} is not allowed")
+                    raise InputError(f"Non-string object key at {loc!a} is not allowed")
                 child_pointer = join_pointer(pointer, key)
                 if _has_unpaired_surrogate(key):
                     raise InputError(
-                        f"Unpaired UTF-16 surrogate in key at {child_pointer} is not allowed"
+                        f"Unpaired UTF-16 surrogate in key at {child_pointer!a} is not allowed"
                     )
                 if has_disallowed_unicode(key):
                     raise InputError(
                         f"Disallowed control or format Unicode character in key at "
-                        f"{child_pointer} is not allowed"
+                        f"{child_pointer!a} is not allowed"
                     )
                 stack.append((child, child_pointer))
         elif isinstance(current, list):
@@ -280,16 +281,27 @@ def validate_safe_path_string(path_str: str, *, source_label: str = "input") -> 
             f"Rooted-without-drive or UNC {source_label} path is not allowed"
         )
 
-    # Reject NTFS Alternate Data Streams (any ':' outside a Windows drive prefix).
+    # Reject NTFS Alternate Data Streams (any ':' outside an ASCII Windows drive prefix).
     colon_check = (
-        path_str[2:] if len(path_str) >= 2 and path_str[1] == ":" else path_str
+        path_str[2:]
+        if (
+            len(path_str) >= 2
+            and path_str[0].isascii()
+            and path_str[0].isalpha()
+            and path_str[1] == ":"
+        )
+        else path_str
     )
     if ":" in colon_check:
         raise InputError(f"Alternate data stream in {source_label} path is not allowed")
 
-    # Reject reserved DOS device names in any path component.
+    # Reject reserved DOS device names and trailing space/dot components (Win32 alias hazard).
     for component in re.split(r"[/\\]+", colon_check):
         if component and component not in {".", ".."}:
+            if os.name == "nt" and component.endswith((" ", ".")):
+                raise InputError(
+                    f"Trailing space or dot in {source_label} path component is not allowed"
+                )
             if _is_dos_reserved_component(component):
                 raise InputError(
                     f"Reserved device name in {source_label} path is not allowed"
@@ -511,8 +523,11 @@ def check_output_collision(
     out_path: str | Path,
     input_paths: Iterable[str | Path],
 ) -> None:
-    """Fail closed if ``out_path`` collides with any input file path or inode."""
+    """Fail closed if ``out_path`` is unsafe or collides with any input file path or inode."""
     out_str = str(out_path)
+    # Validate path safety BEFORE calling realpath/lstat (prevents Windows UNC SMB lookups).
+    validate_safe_path_string(out_str, source_label="output")
+    _check_prefixes_no_reparse(out_str, source_label="output", include_leaf=True)
     out_norm = os.path.normcase(os.path.realpath(out_str))
     try:
         out_stat: os.stat_result | None = os.lstat(out_str)

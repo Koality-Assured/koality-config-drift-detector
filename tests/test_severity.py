@@ -750,3 +750,135 @@ def test_windows_gpo_normalize_preserves_smoke() -> None:
     raw = {"controls": {"ldap_signing": "  Required  "}}
     assert normalize_windows_gpo_snapshot(raw) == {"ad": {"ldap_signing": "required"}}
     assert load_baseline_file(str(WIN_TEMPLATE)).baseline_version == "1.0.0"
+
+
+# ---------------------------------------------------------------------------
+# Round 1 review regression tests
+# ---------------------------------------------------------------------------
+
+
+def test_check_output_collision_validates_before_realpath_or_lstat(
+    tmp_path: Path,
+) -> None:
+    inp = tmp_path / "snap.json"
+    inp.write_text("{}", encoding="utf-8")
+    unsafe_outputs = ["D:rel.json", "out.json:stream", "1:stream", "COM0.json"]
+    if os.name == "nt":
+        unsafe_outputs.extend(
+            [r"\\attacker.invalid\share\out.json", "foo.json.", "foo.json "]
+        )
+    with (
+        patch(
+            "config_drift_detector.model.os.path.realpath",
+            side_effect=AssertionError("realpath must not run on unsafe output path"),
+        ),
+        patch(
+            "config_drift_detector.model.os.lstat",
+            side_effect=AssertionError("lstat must not run on unsafe output path"),
+        ),
+    ):
+        for bad_out in unsafe_outputs:
+            with pytest.raises(InputError):
+                check_output_collision(bad_out, [inp])
+
+
+def test_arbitrary_precision_int_no_overflow_in_baseline_and_windows_gpo() -> None:
+    from config_drift_detector.baseline import is_json_number
+    from config_drift_detector.windows_gpo import (
+        AD_GPO_CONTROLS,
+        evaluate_windows_gpo_controls,
+        is_valid_evidence_value,
+    )
+
+    huge = 10**400
+    neg_huge = -(10**400)
+    assert is_json_number(huge) is True
+    assert is_json_number(neg_huge) is True
+    assert is_json_number(True) is False
+    assert is_json_number(float("inf")) is False
+
+    # Baseline schema + evaluation with mixed huge int and float bounds (zero OverflowError).
+    doc = _baseline_doc(
+        {
+            "/big_min": {"minimum": huge},
+            "/big_max": {"minimum": 14.5, "maximum": huge},
+            "/small_max": {"maximum": 100.5},
+        }
+    )
+    assert validate_baseline(doc) == []
+    baseline = parse_baseline_v1(doc)
+    records = evaluate_baseline(
+        baseline,
+        {"big_min": huge, "big_max": huge, "small_max": huge},
+        as_of=date(2026, 12, 29),
+    )
+    by_ptr = {r.pointer: r for r in records}
+    assert set(by_ptr) == {"/small_max"}
+    assert by_ptr["/small_max"].drift_type == "changed-value"
+    assert by_ptr["/small_max"].status is None
+
+    # Inverted huge int vs float bound must fail validation cleanly, not raise OverflowError.
+    inverted = _baseline_doc({"/x": {"minimum": huge, "maximum": 1.5}})
+    assert any("minimum" in err for err in validate_baseline(inverted))
+
+    # windows-gpo helpers & evaluator accept arbitrary-precision ints cleanly.
+    num_spec = next(spec for spec in AD_GPO_CONTROLS if spec.kind == "number")
+    assert is_valid_evidence_value(num_spec, huge) is True
+    report, _ = evaluate_windows_gpo_controls(
+        {"controls": {"password_min_length": huge, "account_lockout_threshold": huge}},
+        profile="ad",
+    )
+    by_ctrl = {c["control"]: c for c in report["checks"]}
+    assert by_ctrl["ad.password_min_length"]["status"] == "pass"
+    assert by_ctrl["ad.account_lockout_threshold"]["status"] == "fail"
+
+
+@pytest.mark.parametrize(
+    "bad_ts",
+    ["9999-12-31T23:59:59-05:00", "0001-01-01T00:00:00+05:00"],
+)
+def test_yaml_timestamp_overflow_raises_input_error(bad_ts: str) -> None:
+    with pytest.raises(InputError, match="UTC range"):
+        strict_yaml_loads(f"captured_at: {bad_ts}\n")
+
+
+@pytest.mark.parametrize(
+    "bad_path",
+    ["1:stream", "\u00e9:stream", "COM0.json", "LPT0.json", "CLOCK$"],
+)
+def test_validate_safe_path_string_round1_additions(bad_path: str) -> None:
+    with pytest.raises(InputError):
+        validate_safe_path_string(bad_path)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows trailing space/dot alias hazard")
+@pytest.mark.parametrize("bad_path", ["foo.json.", "foo.json ", r"dir \snap.json"])
+def test_validate_safe_path_string_windows_trailing_space_or_dot(
+    bad_path: str,
+) -> None:
+    with pytest.raises(InputError):
+        validate_safe_path_string(bad_path)
+
+
+def test_windows_gpo_reclassify_requires_baseline() -> None:
+    rec = DriftRecord(
+        "/ad/smb_signing",
+        "changed",
+        "required",
+        123,  # invalid shape -> triggers reclassification
+        severity="high",
+        drift_type="unapproved-value",
+        severity_source="baseline.severity_map",
+    )
+    with pytest.raises(InputError, match="baseline is required"):
+        annotate_windows_gpo_records([rec], baseline=None)
+
+
+def test_reject_disallowed_unicode_escapes_pointer_in_error() -> None:
+    from config_drift_detector.model import _reject_disallowed_unicode
+
+    with pytest.raises(InputError) as exc_info:
+        _reject_disallowed_unicode({"bad\u202ekey": "val"})
+    msg = str(exc_info.value)
+    assert "\u202e" not in msg
+    assert "\\u202e" in msg

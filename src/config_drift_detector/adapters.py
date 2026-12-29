@@ -65,7 +65,10 @@ def _read_utf8_source(path: str | Path, *, source_label: str = "input") -> str:
 
 def _format_utc_rfc3339(value: datetime) -> str:
     """Format an aware datetime deterministically as RFC 3339 UTC ending in ``Z``."""
-    utc_dt = value.astimezone(timezone.utc)
+    try:
+        utc_dt = value.astimezone(timezone.utc)
+    except OverflowError as exc:
+        raise InputError("Timestamp is out of representable UTC range") from exc
     if utc_dt.microsecond:
         frac = f"{utc_dt.microsecond:06d}".rstrip("0")
         return utc_dt.strftime("%Y-%m-%dT%H:%M:%S") + f".{frac}Z"

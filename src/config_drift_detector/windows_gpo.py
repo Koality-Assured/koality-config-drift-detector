@@ -17,6 +17,7 @@ from __future__ import annotations
 import copy
 import math
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
@@ -543,14 +544,30 @@ def normalize_windows_gpo_snapshot(raw_snapshot: dict[str, Any]) -> dict[str, An
     return canonical
 
 
+def _is_finite_json_number(value: Any) -> bool:
+    """Return True for arbitrary-precision ints (not bool) and finite floats."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return False
+
+
+def _compare_numbers(left: int | float, right: int | float) -> int:
+    """Exact numeric comparison avoiding int-to-float OverflowError on huge ints."""
+    if type(left) is type(right):
+        return -1 if left < right else (1 if left > right else 0)
+    lf = Fraction(left)
+    rf = Fraction(right)
+    return -1 if lf < rf else (1 if lf > rf else 0)
+
+
 def is_valid_evidence_value(spec: ControlSpec, value: Any) -> bool:
     """Return True iff ``value`` has a valid type for ``spec`` (otherwise ``unknown``)."""
     if spec.kind == "number":
-        return (
-            isinstance(value, (int, float))
-            and not isinstance(value, bool)
-            and math.isfinite(value)
-        )
+        return _is_finite_json_number(value)
     if spec.kind == "bool":
         return isinstance(value, bool)
     if spec.kind == "required":
@@ -582,12 +599,14 @@ def _check_control(raw_snapshot: dict[str, Any], spec: ControlSpec) -> dict[str,
         if isinstance(observed, bool) or not isinstance(observed, (int, float)):
             passed = None
             message = "fixture value must be a number"
-        elif not math.isfinite(observed):
+        elif isinstance(observed, float) and not math.isfinite(observed):
             passed = None
             message = "fixture value must be a finite number"
         else:
-            passed = (spec.minimum is None or observed >= spec.minimum) and (
-                spec.maximum is None or observed <= spec.maximum
+            passed = (
+                spec.minimum is None or _compare_numbers(observed, spec.minimum) >= 0
+            ) and (
+                spec.maximum is None or _compare_numbers(observed, spec.maximum) <= 0
             )
             if not passed:
                 message = "value is outside the expected baseline"
@@ -723,12 +742,16 @@ def annotate_windows_gpo_records(
         if record.change_type == "removed":
             status = "insufficient_evidence"
         elif not is_valid_evidence_value(spec, record.observed):
+            if baseline is None:
+                raise InputError(
+                    f"baseline is required to reclassify windows-gpo control "
+                    f"{record.pointer!r} to insufficient_evidence"
+                )
             status = "insufficient_evidence"
             drift_type = DRIFT_TYPE_INSUFFICIENT_EVIDENCE
-            if baseline is not None:
-                severity, severity_source = resolve_severity(
-                    baseline, record.pointer, DRIFT_TYPE_INSUFFICIENT_EVIDENCE
-                )
+            severity, severity_source = resolve_severity(
+                baseline, record.pointer, DRIFT_TYPE_INSUFFICIENT_EVIDENCE
+            )
 
         if severity is None:
             if baseline is not None and drift_type is not None:

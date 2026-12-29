@@ -8,6 +8,7 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -91,11 +92,23 @@ def unescape_pointer_token(token: str) -> str:
 
 def is_json_number(value: Any) -> bool:
     """Return True if ``value`` is a finite JSON number (excluding booleans)."""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return False
+
+
+def _compare_json_numbers(left: int | float, right: int | float) -> int:
+    """Exact ordering of two finite JSON numbers without int-to-float OverflowError."""
+    if type(left) is type(right):
+        return -1 if left < right else (1 if left > right else 0)
+    # Mixed arbitrary-precision int and finite float: compare exactly via Fraction.
+    lf = Fraction(left)
+    rf = Fraction(right)
+    return -1 if lf < rf else (1 if lf > rf else 0)
 
 
 def strict_json_equal(left: Any, right: Any) -> bool:
@@ -415,7 +428,7 @@ def validate_baseline(
                 and has_max
                 and is_json_number(rule["minimum"])
                 and is_json_number(rule["maximum"])
-                and rule["minimum"] > rule["maximum"]
+                and _compare_json_numbers(rule["minimum"], rule["maximum"]) > 0
             ):
                 errors.append(
                     f"rules.{pointer}: minimum ({rule['minimum']}) must be <= "
@@ -533,8 +546,12 @@ def _classify_rule_violation(
     expected_ok = "expected" not in rule or strict_json_equal(
         observed, rule["expected"]
     )
-    min_ok = "minimum" not in rule or observed >= rule["minimum"]
-    max_ok = "maximum" not in rule or observed <= rule["maximum"]
+    min_ok = (
+        "minimum" not in rule or _compare_json_numbers(observed, rule["minimum"]) >= 0
+    )
+    max_ok = (
+        "maximum" not in rule or _compare_json_numbers(observed, rule["maximum"]) <= 0
+    )
     enum_ok = "enum" not in rule or any(
         strict_json_equal(observed, item) for item in rule["enum"]
     )
