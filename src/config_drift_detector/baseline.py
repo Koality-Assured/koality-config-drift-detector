@@ -23,11 +23,12 @@ from config_drift_detector.model import (
 
 BASELINE_SCHEMA_FILENAME = "baseline-v1.schema.json"
 
-# Strict end-of-string (\Z) patterns avoid Python regex `$` matching before a trailing `\n`.
-_BASELINE_VERSION_RE = re.compile(r"1(?:\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))?\Z")
+# Strict ASCII digit ([0-9]) and end-of-string (\Z) patterns avoid Unicode digit
+# acceptance (\d) and Python regex `$` matching before a trailing `\n`.
+_BASELINE_VERSION_RE = re.compile(r"1(?:\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))?\Z")
 _JSON_POINTER_RE = re.compile(r"(?:/(?:[^~/\r\n]|~[01])*)+\Z")
-_ARRAY_INDEX_RE = re.compile(r"(?:0|[1-9]\d*)\Z")
-_ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
+_ARRAY_INDEX_RE = re.compile(r"(?:0|[1-9][0-9]*)\Z")
+_ISO_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 
 
 @dataclass(frozen=True)

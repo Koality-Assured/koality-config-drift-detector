@@ -72,7 +72,18 @@ def test_baseline_accepts_major_version_1(version: str) -> None:
 
 @pytest.mark.parametrize(
     "bad_version",
-    ["0.1.0", "2", "2.0.0", "1.0", "1.01.0", "1.0.0-alpha", "1.0.0\n", 1, None],
+    [
+        "0.1.0",
+        "2",
+        "2.0.0",
+        "1.0",
+        "1.01.0",
+        "1.0.0-alpha",
+        "1.0.0\n",
+        "1.1\u0660.0",
+        1,
+        None,
+    ],
 )
 def test_baseline_rejects_unsupported_or_invalid_versions(bad_version: Any) -> None:
     errors = validate_baseline(_valid_baseline(baseline_version=bad_version))
@@ -154,7 +165,14 @@ def test_baseline_rejects_invalid_accept_list_entries() -> None:
     }
     assert validate_baseline(_valid_baseline(accept_list=[no_match_val]))
 
-    for bad_date in ("2027-02-30", "2027-13-01", "2027-01-31\n", "2027-1-5", "soon"):
+    for bad_date in (
+        "2027-02-30",
+        "2027-13-01",
+        "2027-01-31\n",
+        "2027-01-3\u0661",
+        "2027-1-5",
+        "soon",
+    ):
         bad = dict(base_entry, expires_at=bad_date)
         assert any(
             "expires_at" in e
@@ -206,6 +224,10 @@ def test_strict_json_equal_and_resolve_pointer() -> None:
     assert resolve_pointer(doc, "/meta~01~1key") == (True, "v1")
     assert resolve_pointer(doc, "/a~1b/m~0n/01") == (False, None)
     assert resolve_pointer(doc, "/a~1b/m~0n/9") == (False, None)
+    assert resolve_pointer({"items": list(range(12))}, "/items/1\u0660") == (
+        False,
+        None,
+    )
     assert resolve_pointer(doc, "/missing/deep") == (False, None)
 
 

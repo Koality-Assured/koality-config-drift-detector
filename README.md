@@ -25,7 +25,7 @@
 This repository implements **Slice 0** and **Slice 1** of `koality-config-drift-detector`:
 
 - **Canonical config model & strict RFC 8259 JSON loader** (`src/config_drift_detector/model.py`):
-  - Rejects `NaN`, `Infinity`, and `-Infinity` (`parse_constant`).
+  - Rejects `NaN`, `Infinity`, and `-Infinity` (`parse_constant`), overflowing numbers such as `1e999` (`parse_float`), and unpaired UTF-16 surrogates.
   - Rejects duplicate object keys at any nesting depth (`object_pairs_hook`).
   - Enforces `MAX_JSON_DEPTH = 128` via iterative pre-scan (strings/escapes ignored) plus `RecursionError` handling.
   - Fails closed with exit code `2` on credential-looking keys (`password`, `passphrase`, `secret`, `token`, `access_token`, `refresh_token`, `client_secret`, `private_key`, `api_key`, `credential`), reporting only the RFC 6901 pointer path and never echoing raw values.

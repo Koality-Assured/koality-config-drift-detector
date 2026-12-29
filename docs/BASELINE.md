@@ -65,7 +65,7 @@ Compare `expires_at` against `--as-of YYYY-MM-DD` (defaults to the current UTC d
   - `ext_drift_accept_owner` and `ext_drift_accept_expires_at`
   and exits `1`.
 
-When multiple entries match the same drift record, any active entry suppresses it; otherwise the expired entry with the latest `expires_at` is reported.
+When multiple entries match the same drift record, any active entry suppresses it; otherwise the expired entry with the latest `expires_at` is reported. Unused expired `accept_list` entries (whose rule currently passes) are surfaced by `cbdd validate-baseline`, while `cbdd diff` emits `insufficient_evidence` on matching drifted pointers.
 
 ## Input Safety Guards
 
