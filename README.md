@@ -20,9 +20,9 @@
 
 ---
 
-## Status: Slices 0, 1 & 2 (Foundation + Baseline Format + Generic JSON/YAML Adapters)
+## Status: Slices 0, 1 & 2 (Foundation + Baseline Format + JSON/YAML & Windows/GPO Adapters)
 
-This repository implements **Slice 0**, **Slice 1**, and the generic **JSON/YAML adapter architecture** of **Slice 2** for `koality-config-drift-detector`:
+This repository implements **Slice 0**, **Slice 1**, and **Slice 2** (including the ported **`windows-gpo`** adapter) for `koality-config-drift-detector`:
 
 - **Canonical config model & strict RFC 8259 JSON loader** (`src/config_drift_detector/model.py`):
   - Rejects `NaN`, `Infinity`, and `-Infinity` (`parse_constant`), overflowing numbers such as `1e999` (`parse_float`), and unpaired UTF-16 surrogates.
@@ -44,19 +44,20 @@ This repository implements **Slice 0**, **Slice 1**, and the generic **JSON/YAML
   - Validates baselines against Draft 2020-12 schema plus strict `\A...\Z` regex checks, calendar date checks, `minimum <= maximum`, and decoded pointer credential-key guards.
   - Active accept-list entries (`expires_at >= as_of`) suppress matching drift; expired entries (`expires_at < as_of`) emit findings flagged `ext_drift_status: "insufficient_evidence"` and `ext_drift_accept_expired: true`.
   - Ships authoring guide ([`docs/BASELINE.md`](docs/BASELINE.md)) and synthetic example template ([`examples/baseline-template.json`](examples/baseline-template.json)) — no bundled CIS-derived starter baselines.
-- **Pluggable adapter architecture — `json` & `yaml`** (`src/config_drift_detector/adapters.py`, [`docs/ADAPTERS.md`](docs/ADAPTERS.md)):
-  - Clean `Adapter` protocol (`name`, `extensions`, `capture_guidance`, `parse`, `load`) with deterministic registry (`get_adapter`, `list_adapters`, `detect_adapter_for_path`).
-  - Generic `json` adapter reuses `strict_json_loads` and `reject_credential_keys`.
+- **Pluggable adapter architecture — `json`, `yaml` & `windows-gpo`** (`src/config_drift_detector/adapters.py`, `src/config_drift_detector/windows_gpo.py`, [`docs/ADAPTERS.md`](docs/ADAPTERS.md)):
+  - Clean `Adapter` protocol (`name`, `extensions`, `capture_guidance`, `parse`, `load`) with deterministic registry (`get_adapter`, `list_adapters`, `detect_adapter_for_path`) and symlink / NTFS junction rejection on all file reads.
+  - Generic `json` adapter reuses `strict_json_loads` and `reject_credential_keys` (also rejects huge ints beyond Python's string-digit limit).
   - Generic `yaml` adapter uses a strict `yaml.SafeLoader` subclass (single document, mapping root, rejects `!!python/*`, `!!binary`/`!!set`/`!!omap`/`!!pairs`, anchors/aliases/merge keys, duplicate keys, non-string mapping keys, non-finite floats, naive timestamps, unpaired surrogates, nesting > `128`, and credential-looking keys).
+  - Ported `windows-gpo` adapter (`--adapter windows-gpo`) normalizes AD/GPO, Windows host-security, and advanced audit-policy JSON exports into canonical `ad`, `host`, and `audit` sections with exact reference candidate-path precedence, default-deny capture-time timestamp allow-listing, preserved `unknown` / `insufficient_evidence` semantics, and ported reference severities (`high`/`medium`). Ships parity tests against the reference semantics, synthetic fixtures under `tests/fixtures/windows_*.json`, and a synthetic baseline template at [`examples/windows-gpo-baseline-template.json`](examples/windows-gpo-baseline-template.json) (not a CIS or universal compliance baseline). Legacy `group_policy.password.*` keys are intentionally rejected with exit `2` by `reject_credential_keys`; use `group_policy.password_policy.*`, `password_policy.*`, `controls.*`, or `domain.*`.
   - Canonical equivalence: identical snapshots in JSON and YAML yield identical drift records, identical `evidence_hash` values, and byte-identical envelopes when passed via stdin (`-`).
-  - Auto-detects `.json`, `.yaml`, and `.yml` extensions when `--adapter` is omitted.
+  - Auto-detects `.json`, `.yaml`, and `.yml` extensions when `--adapter` is omitted; `windows-gpo` is always selected explicitly with `--adapter windows-gpo`.
 - **`cbdd` CLI** (`src/config_drift_detector/cli.py`):
   - Offline only: no LLM calls, no network calls, no credential handling.
-  - `cbdd detect` loads snapshots via the adapter registry (JSON/YAML, auto-detected or `--adapter`), evaluates against a versioned JSON/YAML `baseline-v1` document, and emits envelope v0 JSON.
+  - `cbdd detect` loads snapshots via the adapter registry (`json`/`yaml`/`windows-gpo`), evaluates against a versioned JSON/YAML `baseline-v1` document, and emits envelope v0 JSON.
   - `cbdd diff` requires a versioned `baseline-v1` document by default (unversioned baselines exit `2`); pass `--raw` for Slice 0 plain JSON-tree diff.
   - `cbdd validate-baseline` checks schema conformance, safety guards, and expired accept-list counts for JSON and YAML baselines.
 
-Capabilities planned after the POC bar (Windows/GPO parity adapter port, baseline-derived severity mapping in **Slice 3**, and GHCR release packaging in **Slice 4**) are **not implemented yet** — see [Roadmap](#roadmap) below.
+Capabilities planned next (baseline-derived severity mapping across all adapters in **Slice 3**, and GHCR release packaging in **Slice 4**) are **not implemented yet** — see [Roadmap](#roadmap) below.
 
 ## Install
 
@@ -80,6 +81,9 @@ cbdd detect tests/fixtures/snapshot_drift.yaml --baseline tests/fixtures/baselin
 ```bash
 # Detect drift with auto-detected adapter (.json, .yaml, .yml) against a JSON or YAML baseline
 cbdd detect tests/fixtures/snapshot_drift.yaml --baseline tests/fixtures/baseline_demo.yaml --as-of 2026-12-29
+
+# Explicit Windows/GPO adapter against synthetic AD/GPO & host-security fixtures
+cbdd detect tests/fixtures/windows_ad_gpo_drift.json --adapter windows-gpo --baseline examples/windows-gpo-baseline-template.json
 
 # Explicit adapter selection (required when reading snapshot from stdin '-')
 cat tests/fixtures/snapshot_drift.yaml | cbdd detect - --adapter yaml --baseline tests/fixtures/baseline_demo.yaml --as-of 2026-12-29
@@ -116,7 +120,7 @@ Each drift record becomes one finding conforming to [`schemas/findings-envelope-
 | --- | --- |
 | `rule_id` | `config-drift.<change_type>` (`changed` / `removed` / `added`) |
 | `rule_version` | Package version (`0.1.0`) |
-| `severity` | `"medium"` (default; Slice 3 derives severity from baseline rules) |
+| `severity` | `"medium"` default for `json`/`yaml` (Slice 3 derives severity from baseline rules); `windows-gpo` preserves ported reference severities (`"high"`/`"medium"`) |
 | `confidence` | `"high"` |
 | `location.path` | Normalized POSIX snapshot path (`"stdin"` when reading from `-`); no fake `start_line` |
 | `timestamps.ingested_at` | `--ingested-at` normalized to RFC 3339 UTC, or `1970-01-01T00:00:00Z` |
@@ -145,7 +149,7 @@ pytest tests
 | --- | --- | --- |
 | Slice 0 | Canonical model, RFC 6901 diff engine, strict JSON & credential guards, envelope v0 emitter, `cbdd diff` CLI, golden tests | **Implemented** |
 | Slice 1 | Versioned baseline schema (`baseline_version`), rule constraints, time-bounded accept-lists, `cbdd validate-baseline`, authoring guide | **Implemented** |
-| Slice 2 | Pluggable adapter architecture — generic `json` & `yaml` adapters, `cbdd detect`, snapshot-capture guidance (`docs/ADAPTERS.md`), Windows/GPO parity port planned | **Implemented (JSON/YAML)** |
+| Slice 2 | Pluggable adapter architecture — generic `json` & `yaml` adapters, ported `windows-gpo` adapter with parity tests, `cbdd detect`, snapshot-capture guidance (`docs/ADAPTERS.md`) | **Implemented** |
 | Slice 3 | Baseline-derived severity classification and `insufficient_evidence` propagation | Planned |
 | Slice 4 | Offline GHCR container release and reproducible tagged builds | Planned |
 

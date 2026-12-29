@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import math
+import os
+import stat
 import sys
 from pathlib import Path
 from typing import Any
@@ -180,24 +183,137 @@ def strict_json_loads(raw: str, *, source_label: str = "input") -> dict[str, Any
     return value
 
 
-def load_config_file(path: str, *, source_label: str = "input") -> dict[str, Any]:
-    """Load and validate a canonical JSON config object from disk or stdin (``-``)."""
-    if not path or "\x00" in path:
+def _is_reparse_point(st: os.stat_result) -> bool:
+    """Return True when an ``lstat`` result is a symlink or Windows reparse point."""
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    file_attrs = getattr(st, "st_file_attributes", 0)
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return bool(reparse_flag and (file_attrs & reparse_flag))
+
+
+def _check_ancestors_no_reparse(path: Path, *, source_label: str) -> None:
+    """On Windows, fail closed if any existing ancestor dir is a symlink or NTFS junction."""
+    if os.name != "nt":
+        return
+    abs_path = Path(os.path.abspath(str(path)))
+    for ancestor in abs_path.parents:
+        if ancestor == ancestor.parent:
+            continue
+        try:
+            anc_stat = os.lstat(ancestor)
+        except OSError as exc:
+            raise InputError(f"Cannot inspect {source_label} path: {exc}") from exc
+        if _is_reparse_point(anc_stat):
+            raise InputError(
+                f"Refusing to read {source_label} through a symlink or reparse point"
+            )
+
+
+def reject_symlink_or_reparse_point(path: Path, *, source_label: str = "input") -> None:
+    """Fail closed if ``path`` is a symlink, NTFS junction/reparse point, or non-regular file.
+
+    On Windows, ancestor directories of the target path are also inspected for NTFS
+    junctions / reparse points using ``os.path.abspath`` (without resolving links).
+    """
+    try:
+        target_stat = os.lstat(path)
+    except FileNotFoundError:
+        return  # Let subsequent open raise the standard cannot-read InputError.
+    except OSError as exc:
+        raise InputError(f"Cannot inspect {source_label} path: {exc}") from exc
+
+    if _is_reparse_point(target_stat):
+        raise InputError(
+            f"Refusing to read {source_label} through a symlink or reparse point"
+        )
+    if not stat.S_ISREG(target_stat.st_mode):
+        raise InputError(f"{source_label} path must be a regular file")
+
+    _check_ancestors_no_reparse(path, source_label=source_label)
+
+
+def read_utf8_source(path: str | Path, *, source_label: str = "input") -> str:
+    """Safely read raw UTF-8 text from a regular file or stdin (``-``).
+
+    Guards against symlinks, NTFS junctions/reparse points, special files/FIFOs,
+    and path-swap TOCTOU races using ``O_NOFOLLOW`` / ``O_NONBLOCK`` / ``O_BINARY``
+    and post-open ``os.fstat`` identity verification against ``os.lstat``.
+    """
+    path_str = str(path)
+    if not path_str or "\x00" in path_str:
         raise InputError(f"Invalid {source_label} path")
 
-    if path == "-":
+    if path_str == "-":
         try:
-            raw = sys.stdin.buffer.read().decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise InputError(f"{source_label} is not valid UTF-8") from exc
-        except OSError as exc:
-            raise InputError(f"Cannot read {source_label}: {exc}") from exc
-    else:
-        try:
-            raw = Path(path).read_text(encoding="utf-8")
+            return sys.stdin.buffer.read().decode("utf-8")
         except UnicodeDecodeError as exc:
             raise InputError(f"{source_label} is not valid UTF-8") from exc
         except OSError as exc:
             raise InputError(f"Cannot read {source_label}: {exc}") from exc
 
+    target = Path(path)
+    try:
+        lstat_res = os.lstat(target)
+    except OSError as exc:
+        raise InputError(f"Cannot read {source_label}: {exc}") from exc
+
+    if _is_reparse_point(lstat_res):
+        raise InputError(
+            f"Refusing to read {source_label} through a symlink or reparse point"
+        )
+    if not stat.S_ISREG(lstat_res.st_mode):
+        raise InputError(f"{source_label} path must be a regular file")
+    _check_ancestors_no_reparse(target, source_label=source_label)
+
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    try:
+        fd = os.open(target, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise InputError(
+                f"Refusing to read {source_label} through a symlink or reparse point"
+            ) from exc
+        raise InputError(f"Cannot read {source_label}: {exc}") from exc
+
+    try:
+        opened_stat = os.fstat(fd)
+        if _is_reparse_point(opened_stat):
+            raise InputError(
+                f"Refusing to read {source_label} through a symlink or reparse point"
+            )
+        if not stat.S_ISREG(opened_stat.st_mode):
+            raise InputError(f"{source_label} path must be a regular file")
+        if (
+            opened_stat.st_dev != lstat_res.st_dev
+            or opened_stat.st_ino != lstat_res.st_ino
+        ):
+            raise InputError(
+                f"{source_label} path changed while opening; refusing to read"
+            )
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    except OSError as exc:
+        raise InputError(f"Cannot read {source_label}: {exc}") from exc
+    finally:
+        os.close(fd)
+
+    try:
+        return b"".join(chunks).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise InputError(f"{source_label} is not valid UTF-8") from exc
+
+
+def load_config_file(path: str, *, source_label: str = "input") -> dict[str, Any]:
+    """Load and validate a canonical JSON config object from disk or stdin (``-``)."""
+    raw = read_utf8_source(path, source_label=source_label)
     return strict_json_loads(raw, source_label=source_label)

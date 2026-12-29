@@ -1,0 +1,19 @@
+{
+  "captured_at": "2026-12-29T12:05:00Z",
+  "domain": {
+    "recycle_bin_enabled": false
+  },
+  "group_policy": {
+    "account_lockout": {
+      "account_lockout_threshold": 0
+    },
+    "ldap_channel_binding": "never",
+    "ldap_signing": "optional",
+    "password_policy": {
+      "history_count": "twenty-four",
+      "min_length": 8
+    },
+    "smb_signing": 123,
+    "sysvol_dfrs_enabled": true
+  }
+}

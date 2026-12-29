@@ -97,14 +97,25 @@ def test_normalize_rfc3339_utc() -> None:
         "",
         "2026-12-28",
         "2026-12-28T12:00:00",
+        "2026-12-28T12:00Z",
+        "20261228T120000Z",
+        "2026-12-28 12:00:00Z",
+        "2026-12-28T12:00:00+0500",
+        "2026-W52-1T12:00:00Z",
+        "\u0662\u0660\u0662\u0666-12-28T12:00:00Z",
+        "2026-12-28T12:00:00.\u0665Z",
+        "9999-12-31T23:59:59-05:00",
+        "0001-01-01T00:00:00+05:00",
         "not-a-timestamp",
         "2026-12-28T12:00:00Z\n",
         "\n2026-12-28T12:00:00Z",
         " 2026-12-28T12:00:00Z ",
         "2026-12-28T12:00:00Z\r\n",
     ):
-        with pytest.raises(InputError):
+        with pytest.raises(InputError) as exc_info:
             normalize_rfc3339_utc(bad)
+        if bad:
+            assert bad not in str(exc_info.value)
 
 
 def test_validate_envelope_rejects_trailing_newlines_and_inverted_lines() -> None:
@@ -128,6 +139,15 @@ def test_validate_envelope_rejects_trailing_newlines_and_inverted_lines() -> Non
     bad_ts = json.loads(json.dumps(base))
     bad_ts["findings"][0]["timestamps"]["ingested_at"] += "\n"
     assert any("timestamps.ingested_at" in err for err in validate_envelope(bad_ts))
+
+    # Arabic-Indic digits in timestamps.ingested_at rejected (ASCII [0-9] only)
+    bad_ts_unicode = json.loads(json.dumps(base))
+    bad_ts_unicode["findings"][0]["timestamps"]["ingested_at"] = (
+        "\u0662\u0660\u0662\u0666-12-28T12:00:00Z"
+    )
+    assert any(
+        "timestamps.ingested_at" in err for err in validate_envelope(bad_ts_unicode)
+    )
 
     # Trailing newline in top-level and finding ext_* keys
     bad_ext_top = json.loads(json.dumps(base))

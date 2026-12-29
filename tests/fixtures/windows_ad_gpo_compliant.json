@@ -1,0 +1,23 @@
+{
+  "captured_at": "2026-12-29T12:00:00Z",
+  "domain": {
+    "protected_users_group_present": true,
+    "recycle_bin_enabled": true
+  },
+  "group_policy": {
+    "account_lockout": {
+      "account_lockout_duration_minutes": 15,
+      "account_lockout_threshold": 5
+    },
+    "ldap_channel_binding": "enforced",
+    "ldap_signing": "Required",
+    "ntlm_restriction": "enabled",
+    "password_policy": {
+      "history_count": 24,
+      "min_length": 14
+    },
+    "smb_signing": true,
+    "sysvol_dfrs_enabled": true,
+    "windows_laps_enabled": true
+  }
+}

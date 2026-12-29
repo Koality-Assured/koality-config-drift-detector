@@ -1,0 +1,35 @@
+{
+  "audit_policy": {
+    "Account Logon": {
+      "Credential Validation": ["Success", "Failure"]
+    },
+    "Account Management": {
+      "User Account Management": "Success & Failure"
+    },
+    "Detailed Tracking": {
+      "Process Creation": ["Success"]
+    },
+    "Logon/Logoff": {
+      "Account Lockout": "Failure",
+      "Logon": ["Failure", "Success"]
+    },
+    "Policy Change": {
+      "Audit Policy Change": "Success and Failure"
+    }
+  },
+  "metadata": {
+    "exported_at": "2026-12-29T12:00:00+00:00"
+  },
+  "security_options": {
+    "credential_guard_enabled": true,
+    "defender_realtime_monitoring": true,
+    "firewall_domain_enabled": true,
+    "firewall_private_enabled": true,
+    "firewall_public_enabled": true,
+    "lsa_protection_enabled": true,
+    "smb1_disabled": true,
+    "smb_signing_required": true,
+    "uac_admin_approval_mode": true,
+    "uac_enabled": true
+  }
+}
