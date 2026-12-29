@@ -1,4 +1,4 @@
-"""Versioned baseline v1 schema loader, validator, and evaluator."""
+"""Versioned baseline v1 schema loader, validator, severity resolver, and evaluator."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -18,11 +19,32 @@ from config_drift_detector.diff import DriftRecord
 from config_drift_detector.model import (
     _FORBIDDEN_KEYS,
     InputError,
+    _reject_disallowed_unicode,
+    has_disallowed_unicode,
+    join_pointer,
     load_config_file,
     reject_credential_keys,
 )
 
 BASELINE_SCHEMA_FILENAME = "baseline-v1.schema.json"
+
+VALID_SEVERITIES: tuple[str, ...] = ("critical", "high", "medium", "low", "info")
+_VALID_SEVERITIES_SET = frozenset(VALID_SEVERITIES)
+
+DRIFT_TYPE_CHANGED_VALUE = "changed-value"
+DRIFT_TYPE_REMOVED_CONTROL = "removed-control"
+DRIFT_TYPE_ADDED_CONTROL = "added-control"
+DRIFT_TYPE_UNAPPROVED_VALUE = "unapproved-value"
+DRIFT_TYPE_INSUFFICIENT_EVIDENCE = "insufficient_evidence"
+
+DRIFT_TYPES: tuple[str, ...] = (
+    DRIFT_TYPE_CHANGED_VALUE,
+    DRIFT_TYPE_REMOVED_CONTROL,
+    DRIFT_TYPE_ADDED_CONTROL,
+    DRIFT_TYPE_UNAPPROVED_VALUE,
+    DRIFT_TYPE_INSUFFICIENT_EVIDENCE,
+)
+_DRIFT_TYPES_SET = frozenset(DRIFT_TYPES)
 
 # Strict ASCII digit ([0-9]) and end-of-string (\Z) patterns avoid Unicode digit
 # acceptance (\d) and Python regex `$` matching before a trailing `\n`.
@@ -54,7 +76,9 @@ class BaselineV1:
     baseline_version: str
     baseline_profile: str
     rules: dict[str, dict[str, Any]]
+    severity_map: dict[str, str]
     accept_list: tuple[AcceptEntry, ...]
+    report_added_controls: bool = False
     description: str | None = None
 
 
@@ -68,11 +92,23 @@ def unescape_pointer_token(token: str) -> str:
 
 def is_json_number(value: Any) -> bool:
     """Return True if ``value`` is a finite JSON number (excluding booleans)."""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    if isinstance(value, float):
+        return math.isfinite(value)
+    return False
+
+
+def _compare_json_numbers(left: int | float, right: int | float) -> int:
+    """Exact ordering of two finite JSON numbers without int-to-float OverflowError."""
+    if type(left) is type(right):
+        return -1 if left < right else (1 if left > right else 0)
+    # Mixed arbitrary-precision int and finite float: compare exactly via Fraction.
+    lf = Fraction(left)
+    rf = Fraction(right)
+    return -1 if lf < rf else (1 if lf > rf else 0)
 
 
 def strict_json_equal(left: Any, right: Any) -> bool:
@@ -92,7 +128,11 @@ def strict_json_equal(left: Any, right: Any) -> bool:
 
 def parse_iso_date(value: str, *, field_label: str = "date") -> date:
     """Strictly parse a ``YYYY-MM-DD`` calendar date with no trailing newline or spaces."""
-    if not isinstance(value, str) or not _ISO_DATE_RE.fullmatch(value):
+    if (
+        not isinstance(value, str)
+        or has_disallowed_unicode(value)
+        or not _ISO_DATE_RE.fullmatch(value)
+    ):
         raise InputError(f"Invalid {field_label}: expected strict YYYY-MM-DD string")
     try:
         return date.fromisoformat(value)
@@ -178,7 +218,7 @@ def _build_format_checker() -> FormatChecker:
     def _check_date(value: object) -> bool:
         if not isinstance(value, str):
             return True
-        if not _ISO_DATE_RE.fullmatch(value):
+        if has_disallowed_unicode(value) or not _ISO_DATE_RE.fullmatch(value):
             return False
         try:
             date.fromisoformat(value)
@@ -187,6 +227,95 @@ def _build_format_checker() -> FormatChecker:
         return True
 
     return checker
+
+
+def _validate_severity_value(value: Any, *, field_path: str, errors: list[str]) -> None:
+    """Strictly validate a single severity string against the Envelope v0 enum."""
+    if not isinstance(value, str) or has_disallowed_unicode(value):
+        errors.append(
+            f"{field_path}: must be one of {', '.join(VALID_SEVERITIES)} "
+            "(no control or format characters)"
+        )
+        return
+    if value not in _VALID_SEVERITIES_SET:
+        errors.append(
+            f"{field_path}: invalid severity {value!r}; "
+            f"expected one of {', '.join(VALID_SEVERITIES)}"
+        )
+
+
+def _validate_severity_map(
+    raw_map: Any,
+    *,
+    field_path: str,
+    require_all: bool,
+    errors: list[str],
+) -> None:
+    """Strictly validate a top-level or per-rule ``severity_map`` mapping."""
+    if not isinstance(raw_map, dict):
+        errors.append(
+            f"{field_path}: must be an object mapping drift types to severity"
+        )
+        return
+    if require_all:
+        for drift_type in DRIFT_TYPES:
+            if drift_type not in raw_map:
+                errors.append(
+                    f"{field_path}: missing required drift type {drift_type!r}"
+                )
+    elif not raw_map:
+        errors.append(f"{field_path}: must declare at least one drift type mapping")
+    for key, val in raw_map.items():
+        if not isinstance(key, str) or key not in _DRIFT_TYPES_SET:
+            errors.append(
+                f"{field_path}.{key!r}: unknown drift type; "
+                f"expected one of {', '.join(DRIFT_TYPES)}"
+            )
+            continue
+        _validate_severity_value(val, field_path=f"{field_path}.{key}", errors=errors)
+
+
+def resolve_severity(
+    baseline: BaselineV1,
+    pointer: str,
+    drift_type: str,
+) -> tuple[str, str]:
+    """Resolve ``(severity, severity_source)`` strictly from the baseline.
+
+    Precedence (most specific wins):
+    1. ``rule.severity_map[drift_type]`` -> ``"rule.severity_map"``
+    2. ``rule.severity`` -> ``"rule.severity"``
+    3. ``baseline.severity_map[drift_type]`` -> ``"baseline.severity_map"``
+
+    Never falls back to a hardcoded tool default.
+    """
+    if drift_type not in _DRIFT_TYPES_SET:
+        raise InputError(f"Unknown drift type for severity resolution: {drift_type!r}")
+
+    rule = baseline.rules.get(pointer)
+    if isinstance(rule, dict):
+        rule_map = rule.get("severity_map")
+        if isinstance(rule_map, dict) and drift_type in rule_map:
+            sev = rule_map[drift_type]
+            if isinstance(sev, str) and sev in _VALID_SEVERITIES_SET:
+                return sev, "rule.severity_map"
+            raise InputError(
+                f"Invalid rule severity_map entry at {pointer!r} for {drift_type!r}"
+            )
+        if "severity" in rule:
+            sev = rule["severity"]
+            if isinstance(sev, str) and sev in _VALID_SEVERITIES_SET:
+                return sev, "rule.severity"
+            raise InputError(f"Invalid rule severity at {pointer!r}")
+
+    if drift_type in baseline.severity_map:
+        sev = baseline.severity_map[drift_type]
+        if isinstance(sev, str) and sev in _VALID_SEVERITIES_SET:
+            return sev, "baseline.severity_map"
+
+    raise InputError(
+        f"Missing baseline severity mapping for pointer {pointer!r} and drift type {drift_type!r}"
+    )
 
 
 def validate_baseline(
@@ -201,6 +330,12 @@ def validate_baseline(
         return ["$: baseline root must be a JSON object"]
 
     errors: list[str] = []
+
+    try:
+        _reject_disallowed_unicode(data)
+    except InputError as exc:
+        errors.append(f"$: {exc}")
+        return sorted(errors)
 
     try:
         reject_credential_keys(data)
@@ -222,6 +357,24 @@ def validate_baseline(
                 "expected '1' or semver '1.x.y'"
             )
 
+    if "severity_map" not in data:
+        errors.append(
+            "$: missing required 'severity_map' field mapping all drift types "
+            f"({', '.join(DRIFT_TYPES)}) to severity levels"
+        )
+    else:
+        _validate_severity_map(
+            data["severity_map"],
+            field_path="severity_map",
+            require_all=True,
+            errors=errors,
+        )
+
+    if "report_added_controls" in data and not isinstance(
+        data["report_added_controls"], bool
+    ):
+        errors.append("report_added_controls: must be a boolean")
+
     resolved_schema = schema if schema is not None else load_baseline_v1_schema()
     validator = Draft202012Validator(
         resolved_schema, format_checker=_build_format_checker()
@@ -233,6 +386,10 @@ def validate_baseline(
     profile = data.get("baseline_profile")
     if isinstance(profile, str) and not profile.strip():
         errors.append("baseline_profile: must not be blank whitespace")
+
+    description = data.get("description")
+    if isinstance(description, str) and not description.strip():
+        errors.append("description: must not be blank whitespace")
 
     rules = data.get("rules")
     if isinstance(rules, dict):
@@ -247,6 +404,19 @@ def validate_baseline(
                     errors.append(f"rules.{pointer!r}: {cred_err}")
             if not isinstance(rule, dict):
                 continue
+            if "severity" in rule:
+                _validate_severity_value(
+                    rule["severity"],
+                    field_path=f"rules.{pointer}.severity",
+                    errors=errors,
+                )
+            if "severity_map" in rule:
+                _validate_severity_map(
+                    rule["severity_map"],
+                    field_path=f"rules.{pointer}.severity_map",
+                    require_all=False,
+                    errors=errors,
+                )
             has_min = "minimum" in rule
             has_max = "maximum" in rule
             if has_min and not is_json_number(rule["minimum"]):
@@ -258,7 +428,7 @@ def validate_baseline(
                 and has_max
                 and is_json_number(rule["minimum"])
                 and is_json_number(rule["maximum"])
-                and rule["minimum"] > rule["maximum"]
+                and _compare_json_numbers(rule["minimum"], rule["maximum"]) > 0
             ):
                 errors.append(
                     f"rules.{pointer}: minimum ({rule['minimum']}) must be <= "
@@ -327,7 +497,9 @@ def parse_baseline_v1(data: dict[str, Any]) -> BaselineV1:
         baseline_version=data["baseline_version"],
         baseline_profile=data["baseline_profile"],
         rules=data["rules"],
+        severity_map=dict(data["severity_map"]),
         accept_list=tuple(accept_entries),
+        report_added_controls=bool(data.get("report_added_controls", False)),
         description=data.get("description"),
     )
 
@@ -362,20 +534,33 @@ def _rule_expected_summary(rule: dict[str, Any]) -> Any:
     return {key: rule[key] for key in sorted(constraint_keys)}
 
 
-def _rule_satisfied(rule: dict[str, Any], observed: Any) -> bool:
-    """Return True iff ``observed`` satisfies every constraint declared in ``rule``."""
-    if "expected" in rule and not strict_json_equal(observed, rule["expected"]):
-        return False
-    if "minimum" in rule:
-        if not is_json_number(observed) or observed < rule["minimum"]:
-            return False
-    if "maximum" in rule:
-        if not is_json_number(observed) or observed > rule["maximum"]:
-            return False
-    if "enum" in rule:
-        if not any(strict_json_equal(observed, item) for item in rule["enum"]):
-            return False
-    return True
+def _classify_rule_violation(
+    rule: dict[str, Any],
+    observed: Any,
+) -> tuple[str | None, str | None]:
+    """Return ``(drift_type, status)`` when ``rule`` is violated, or ``(None, None)``."""
+    # Numeric bound rules require a finite JSON number; any other type is unparseable evidence.
+    if ("minimum" in rule or "maximum" in rule) and not is_json_number(observed):
+        return DRIFT_TYPE_INSUFFICIENT_EVIDENCE, "insufficient_evidence"
+
+    expected_ok = "expected" not in rule or strict_json_equal(
+        observed, rule["expected"]
+    )
+    min_ok = (
+        "minimum" not in rule or _compare_json_numbers(observed, rule["minimum"]) >= 0
+    )
+    max_ok = (
+        "maximum" not in rule or _compare_json_numbers(observed, rule["maximum"]) <= 0
+    )
+    enum_ok = "enum" not in rule or any(
+        strict_json_equal(observed, item) for item in rule["enum"]
+    )
+
+    if expected_ok and min_ok and max_ok and enum_ok:
+        return None, None
+    if not enum_ok:
+        return DRIFT_TYPE_UNAPPROVED_VALUE, None
+    return DRIFT_TYPE_CHANGED_VALUE, None
 
 
 def _accept_entry_matches(entry: AcceptEntry, record: DriftRecord) -> bool:
@@ -387,6 +572,84 @@ def _accept_entry_matches(entry: AcceptEntry, record: DriftRecord) -> bool:
     if entry.has_observed and not strict_json_equal(entry.observed, record.observed):
         return False
     return True
+
+
+def _apply_accept_list(
+    candidate: DriftRecord,
+    accept_list: tuple[AcceptEntry, ...],
+    effective_date: date,
+) -> DriftRecord | None:
+    """Apply active suppression or expired ``insufficient_evidence`` annotation."""
+    matching = [
+        entry for entry in accept_list if _accept_entry_matches(entry, candidate)
+    ]
+    if any(entry.expires_date >= effective_date for entry in matching):
+        return None
+
+    expired_matches = [
+        entry for entry in matching if entry.expires_date < effective_date
+    ]
+    if expired_matches:
+        chosen = max(
+            expired_matches,
+            key=lambda e: (e.expires_date, e.owner, e.justification),
+        )
+        return DriftRecord(
+            pointer=candidate.pointer,
+            change_type=candidate.change_type,
+            expected=candidate.expected,
+            observed=candidate.observed,
+            status="insufficient_evidence",
+            severity=candidate.severity,
+            drift_type=candidate.drift_type,
+            severity_source=candidate.severity_source,
+            accept_expired=True,
+            accept_owner=chosen.owner,
+            accept_expires_at=chosen.expires_at,
+        )
+    return candidate
+
+
+def _build_rule_ancestors(rules: dict[str, dict[str, Any]]) -> set[str]:
+    """Precompute every proper ancestor RFC 6901 pointer for ``rules``."""
+    ancestors: set[str] = set()
+    for pointer in rules:
+        tokens = pointer[1:].split("/")
+        prefix = ""
+        for token in tokens[:-1]:
+            prefix = f"{prefix}/{token}"
+            ancestors.add(prefix)
+    return ancestors
+
+
+def _collect_added_controls(
+    snapshot: dict[str, Any],
+    rules: dict[str, dict[str, Any]],
+) -> list[tuple[str, Any]]:
+    """Iteratively collect uncovered snapshot pointers as ``(pointer, value)`` pairs."""
+    rule_ancestors = _build_rule_ancestors(rules)
+    added: list[tuple[str, Any]] = []
+    stack: list[tuple[str, Any]] = []
+
+    for key in sorted(snapshot.keys(), reverse=True):
+        stack.append((join_pointer("", key), snapshot[key]))
+
+    while stack:
+        pointer, value = stack.pop()
+        if pointer in rules:
+            continue
+        if pointer in rule_ancestors:
+            if isinstance(value, dict):
+                for key in sorted(value.keys(), reverse=True):
+                    stack.append((join_pointer(pointer, key), value[key]))
+                continue
+            if isinstance(value, list):
+                for index in range(len(value) - 1, -1, -1):
+                    stack.append((join_pointer(pointer, index), value[index]))
+                continue
+        added.append((pointer, value))
+
+    return added
 
 
 def expired_accept_entries(
@@ -410,10 +673,20 @@ def evaluate_baseline(
 ) -> list[DriftRecord]:
     """Evaluate a validated v1 baseline against a canonical snapshot dict.
 
-    Active accept-list entries (``expires_at >= as_of``) suppress matching drift.
-    Expired accept-list entries (``expires_at < as_of``) never suppress drift; they
-    emit the drift record annotated with ``status="insufficient_evidence"`` and
-    ``accept_expired=True``.
+    - Every emitted drift record carries a baseline-derived ``severity`` and
+      ``severity_source`` (never hardcoded tool defaults).
+    - Missing rule pointers emit ``change_type="removed"``,
+      ``drift_type="removed-control"``, and ``status="insufficient_evidence"``.
+    - Numeric rules receiving non-numeric/boolean/non-finite evidence emit
+      ``drift_type="insufficient_evidence"`` and ``status="insufficient_evidence"``.
+    - Enum violations emit ``drift_type="unapproved-value"``; other value/bound
+      violations emit ``drift_type="changed-value"``.
+    - When ``baseline.report_added_controls`` is True, uncovered snapshot keys emit
+      ``change_type="added"`` and ``drift_type="added-control"``.
+    - Active accept-list entries (``expires_at >= as_of``) suppress matching drift.
+    - Expired accept-list entries (``expires_at < as_of``) never suppress drift; they
+      annotate the finding with ``status="insufficient_evidence"`` and
+      ``accept_expired=True``.
     """
     if not isinstance(snapshot, dict):
         raise InputError("Snapshot must be a JSON object")
@@ -427,52 +700,61 @@ def evaluate_baseline(
         expected_summary = _rule_expected_summary(rule)
 
         if not found:
+            drift_type = DRIFT_TYPE_REMOVED_CONTROL
+            severity, severity_source = resolve_severity(baseline, pointer, drift_type)
             candidate = DriftRecord(
                 pointer=pointer,
                 change_type="removed",
                 expected=expected_summary,
                 observed=None,
+                status="insufficient_evidence",
+                severity=severity,
+                drift_type=drift_type,
+                severity_source=severity_source,
             )
-        elif not _rule_satisfied(rule, observed):
+        else:
+            drift_type_opt, status = _classify_rule_violation(rule, observed)
+            if drift_type_opt is None:
+                continue
+            severity, severity_source = resolve_severity(
+                baseline, pointer, drift_type_opt
+            )
             candidate = DriftRecord(
                 pointer=pointer,
                 change_type="changed",
                 expected=expected_summary,
                 observed=observed,
+                status=status,
+                severity=severity,
+                drift_type=drift_type_opt,
+                severity_source=severity_source,
             )
-        else:
-            continue
 
-        matching = [
-            entry
-            for entry in baseline.accept_list
-            if _accept_entry_matches(entry, candidate)
-        ]
-        if any(entry.expires_date >= effective_date for entry in matching):
-            continue
+        resolved_record = _apply_accept_list(
+            candidate, baseline.accept_list, effective_date
+        )
+        if resolved_record is not None:
+            records.append(resolved_record)
 
-        expired_matches = [
-            entry for entry in matching if entry.expires_date < effective_date
-        ]
-        if expired_matches:
-            chosen = max(
-                expired_matches,
-                key=lambda e: (e.expires_date, e.owner, e.justification),
+    if baseline.report_added_controls:
+        for pointer, observed in _collect_added_controls(snapshot, baseline.rules):
+            severity, severity_source = resolve_severity(
+                baseline, pointer, DRIFT_TYPE_ADDED_CONTROL
             )
-            records.append(
-                DriftRecord(
-                    pointer=candidate.pointer,
-                    change_type=candidate.change_type,
-                    expected=candidate.expected,
-                    observed=candidate.observed,
-                    status="insufficient_evidence",
-                    accept_expired=True,
-                    accept_owner=chosen.owner,
-                    accept_expires_at=chosen.expires_at,
-                )
+            candidate = DriftRecord(
+                pointer=pointer,
+                change_type="added",
+                expected=None,
+                observed=observed,
+                severity=severity,
+                drift_type=DRIFT_TYPE_ADDED_CONTROL,
+                severity_source=severity_source,
             )
-        else:
-            records.append(candidate)
+            resolved_record = _apply_accept_list(
+                candidate, baseline.accept_list, effective_date
+            )
+            if resolved_record is not None:
+                records.append(resolved_record)
 
     records.sort(key=lambda r: (r.pointer, r.change_type))
     return records

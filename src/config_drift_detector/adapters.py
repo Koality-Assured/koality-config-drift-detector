@@ -12,7 +12,8 @@ import yaml
 from config_drift_detector.model import (
     MAX_JSON_DEPTH,
     InputError,
-    _reject_unpaired_surrogates,
+    _reject_disallowed_unicode,
+    has_disallowed_raw_unicode,
     read_utf8_source,
     reject_credential_keys,
     strict_json_loads,
@@ -64,7 +65,10 @@ def _read_utf8_source(path: str | Path, *, source_label: str = "input") -> str:
 
 def _format_utc_rfc3339(value: datetime) -> str:
     """Format an aware datetime deterministically as RFC 3339 UTC ending in ``Z``."""
-    utc_dt = value.astimezone(timezone.utc)
+    try:
+        utc_dt = value.astimezone(timezone.utc)
+    except OverflowError as exc:
+        raise InputError("Timestamp is out of representable UTC range") from exc
     if utc_dt.microsecond:
         frac = f"{utc_dt.microsecond:06d}".rstrip("0")
         return utc_dt.strftime("%Y-%m-%dT%H:%M:%S") + f".{frac}Z"
@@ -214,6 +218,10 @@ def strict_yaml_loads(raw: str, *, source_label: str = "input") -> dict[str, Any
     """Parse one safe YAML mapping with depth, alias, duplicate-key, float, and credential guards."""
     if raw.startswith("\ufeff"):
         raise InputError(f"{source_label} must not start with a UTF-8 BOM")
+    if has_disallowed_raw_unicode(raw):
+        raise InputError(
+            f"{source_label} contains disallowed control or format Unicode characters"
+        )
 
     loader: _StrictSafeLoader | None = None
     try:
@@ -238,7 +246,7 @@ def strict_yaml_loads(raw: str, *, source_label: str = "input") -> dict[str, Any
         raise InputError(f"{source_label} root must be a YAML mapping")
 
     _validate_canonical_tree(value, max_depth=MAX_DEPTH)
-    _reject_unpaired_surrogates(value)
+    _reject_disallowed_unicode(value)
     reject_credential_keys(value)
     return value
 

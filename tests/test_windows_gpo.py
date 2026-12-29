@@ -318,6 +318,7 @@ def _write_subset_baseline(path: Path, section_prefixes: tuple[str, ...]) -> Pat
     subset = {
         "baseline_version": full["baseline_version"],
         "baseline_profile": "synthetic-parity-subset",
+        "severity_map": full["severity_map"],
         "rules": {
             ptr: rule
             for ptr, rule in full["rules"].items()
@@ -797,6 +798,13 @@ def test_windows_gpo_binary_utf8_lf_under_cp1252(tmp_path: Path) -> None:
             {
                 "baseline_version": "1.0.0",
                 "baseline_profile": "synthetic-unicode",
+                "severity_map": {
+                    "changed-value": "medium",
+                    "removed-control": "high",
+                    "added-control": "low",
+                    "unapproved-value": "high",
+                    "insufficient_evidence": "medium",
+                },
                 "rules": {
                     "/ad/ldap_signing": {"expected": "caf\u00e9-\u65e5\u672c\u8a9e"}
                 },
@@ -884,6 +892,13 @@ def test_windows_gpo_accept_list_and_custom_baseline_rule(tmp_path: Path) -> Non
     custom_doc = {
         "baseline_version": "1.0.0",
         "baseline_profile": "synthetic-custom-org-profile",
+        "severity_map": {
+            "changed-value": "medium",
+            "removed-control": "high",
+            "added-control": "low",
+            "unapproved-value": "high",
+            "insufficient_evidence": "medium",
+        },
         "rules": {
             "/ad/password_min_length": {"minimum": 16},
         },

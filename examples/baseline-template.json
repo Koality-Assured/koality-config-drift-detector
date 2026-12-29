@@ -2,19 +2,33 @@
   "$schema": "https://koality-assured.github.io/koality-config-drift-detector/schemas/baseline-v1.schema.json",
   "baseline_version": "1.0.0",
   "baseline_profile": "example-generic-app-config-synthetic",
-  "description": "Synthetic example template illustrating baseline-v1 syntax only. Not a CIS or universal compliance baseline.",
+  "description": "Synthetic example template illustrating baseline-v1 syntax and baseline-derived severity rules only. Not a CIS or universal compliance baseline.",
+  "severity_map": {
+    "changed-value": "medium",
+    "removed-control": "high",
+    "added-control": "low",
+    "unapproved-value": "high",
+    "insufficient_evidence": "medium"
+  },
+  "report_added_controls": false,
   "rules": {
     "/annotations/app~1tier": {
       "description": "Example RFC 6901 escaped pointer requiring exact string match.",
-      "expected": "backend"
+      "expected": "backend",
+      "severity": "low"
     },
     "/enabled": {
       "description": "Strict boolean match (integer 1 does not satisfy true).",
-      "expected": true
+      "expected": true,
+      "severity_map": {
+        "changed-value": "critical",
+        "removed-control": "critical"
+      }
     },
     "/ports/https": {
       "description": "Enumerated allowed TLS listener ports.",
-      "enum": [443, 8443]
+      "enum": [443, 8443],
+      "severity": "high"
     },
     "/retries": {
       "description": "Inclusive numeric bounds check.",

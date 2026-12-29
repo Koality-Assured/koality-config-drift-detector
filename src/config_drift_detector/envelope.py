@@ -22,7 +22,7 @@ from config_drift_detector import (
     __version__,
 )
 from config_drift_detector.diff import DriftRecord
-from config_drift_detector.model import InputError
+from config_drift_detector.model import InputError, has_disallowed_unicode
 
 SCHEMA_FILENAME = "findings-envelope-v0.schema.json"
 DEFAULT_INGESTED_AT = "1970-01-01T00:00:00Z"
@@ -86,7 +86,7 @@ def normalize_rfc3339_utc(value: str) -> str:
     """Validate an RFC 3339 timestamp with timezone and return canonical UTC ending in 'Z'."""
     if not isinstance(value, str):
         raise InputError("Timestamp must be a string")
-    if not _RFC3339_INPUT_RE.fullmatch(value):
+    if has_disallowed_unicode(value) or not _RFC3339_INPUT_RE.fullmatch(value):
         raise InputError("Invalid RFC 3339 timestamp")
 
     iso_candidate = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
@@ -109,8 +109,14 @@ def normalize_rfc3339_utc(value: str) -> str:
 
 def normalize_location_path(raw_path: str) -> str:
     """Normalize a snapshot path for ``location.path`` without fabricating line numbers."""
-    if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
-        raise InputError("Snapshot path must be a non-empty string without null bytes")
+    if (
+        not isinstance(raw_path, str)
+        or has_disallowed_unicode(raw_path)
+        or not raw_path.strip()
+    ):
+        raise InputError(
+            "Snapshot path must be a non-empty string without control or format characters"
+        )
     if raw_path == "-":
         return "stdin"
     return raw_path.replace("\\", "/")
@@ -307,6 +313,15 @@ def build_envelope(
                 f"{message} (expired accept-list entry for {record.accept_owner}, "
                 f"expired {record.accept_expires_at})"
             )
+        if record.severity is not None:
+            severity = record.severity
+        elif record.drift_type is None:
+            # Legacy Slice 0 --raw tree diff mode (no versioned baseline).
+            severity = DEFAULT_SEVERITY
+        else:
+            raise InputError(
+                f"Drift record at {record.pointer!r} is missing a baseline-derived severity"
+            )
         finding: dict[str, Any] = {
             "confidence": DEFAULT_CONFIDENCE,
             "envelope_version": ENVELOPE_VERSION,
@@ -326,13 +341,15 @@ def build_envelope(
                 "output_dialect": OUTPUT_DIALECT,
                 "version": __version__,
             },
-            "severity": (
-                record.severity if record.severity is not None else DEFAULT_SEVERITY
-            ),
+            "severity": severity,
             "timestamps": {
                 "ingested_at": normalized_ingested_at,
             },
         }
+        if record.drift_type is not None:
+            finding["ext_drift_type"] = record.drift_type
+        if record.severity_source is not None:
+            finding["ext_drift_severity_source"] = record.severity_source
         if record.status is not None:
             finding["ext_drift_status"] = record.status
         if record.accept_expired:

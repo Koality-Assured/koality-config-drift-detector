@@ -1,0 +1,193 @@
+{
+  "engine": {
+    "name": "koality-config-drift-detector",
+    "version": "0.1.0"
+  },
+  "envelope_version": "0",
+  "ext_drift_baseline_profile": "synthetic-severity-golden-profile",
+  "ext_drift_baseline_version": "1.0.0",
+  "findings": [
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "20ce3b235ac2abd52d4e1c308fc36ff4b30a254b5ea8472f2c431304bdcec353",
+      "ext_drift_change_type": "changed",
+      "ext_drift_expected": "backend",
+      "ext_drift_observed": "frontend",
+      "ext_drift_pointer": "/annotations/app~1tier",
+      "ext_drift_severity_source": "rule.severity",
+      "ext_drift_type": "changed-value",
+      "finding_id": "8c708a4d4c1537e980e4d8a06a2a040171248315a72a9a56540193fc04070f37",
+      "location": {
+        "path": "tests/fixtures/snapshot_severity_golden.json"
+      },
+      "message": "Configuration drift (changed) at /annotations/app~1tier",
+      "rule_id": "config-drift.changed",
+      "rule_version": "0.1.0",
+      "scanner": {
+        "dialect_version": "0.1.0",
+        "name": "koality-config-drift-detector",
+        "output_dialect": "config-drift-json",
+        "version": "0.1.0"
+      },
+      "severity": "low",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "1ec119b3120088e4ec796f9ff1ce118b566b3656bb08a13fd99abe558bb34733",
+      "ext_drift_change_type": "added",
+      "ext_drift_expected": null,
+      "ext_drift_observed": "unexpected",
+      "ext_drift_pointer": "/annotations/extra_note",
+      "ext_drift_severity_source": "baseline.severity_map",
+      "ext_drift_type": "added-control",
+      "finding_id": "63d4fee5f9de2f5fad1ac16885fbef31e139f893be238727520a005bec25da7b",
+      "location": {
+        "path": "tests/fixtures/snapshot_severity_golden.json"
+      },
+      "message": "Configuration drift (added) at /annotations/extra_note",
+      "rule_id": "config-drift.added",
+      "rule_version": "0.1.0",
+      "scanner": {
+        "dialect_version": "0.1.0",
+        "name": "koality-config-drift-detector",
+        "output_dialect": "config-drift-json",
+        "version": "0.1.0"
+      },
+      "severity": "low",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "db08b37e68a58feac6ca1d0fe4b23a3f2bd1eaaa30af799857cdedc4a5330ac0",
+      "ext_drift_change_type": "changed",
+      "ext_drift_expected": true,
+      "ext_drift_observed": false,
+      "ext_drift_pointer": "/enabled",
+      "ext_drift_severity_source": "rule.severity_map",
+      "ext_drift_type": "changed-value",
+      "finding_id": "9199692472d32a508513398c9bf97221cba500a03db9ed4738da1035e4101924",
+      "location": {
+        "path": "tests/fixtures/snapshot_severity_golden.json"
+      },
+      "message": "Configuration drift (changed) at /enabled",
+      "rule_id": "config-drift.changed",
+      "rule_version": "0.1.0",
+      "scanner": {
+        "dialect_version": "0.1.0",
+        "name": "koality-config-drift-detector",
+        "output_dialect": "config-drift-json",
+        "version": "0.1.0"
+      },
+      "severity": "critical",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "d0eea1e0109785f0dc686cda8dd4faf2871df03b5211746d32da74e565092107",
+      "ext_drift_change_type": "removed",
+      "ext_drift_expected": "enforced",
+      "ext_drift_observed": null,
+      "ext_drift_pointer": "/missing_control",
+      "ext_drift_severity_source": "baseline.severity_map",
+      "ext_drift_status": "insufficient_evidence",
+      "ext_drift_type": "removed-control",
+      "finding_id": "1271290ab49fe8be309f342290ba5690374382a99fbcba3e1034720129760238",
+      "location": {
+        "path": "tests/fixtures/snapshot_severity_golden.json"
+      },
+      "message": "Configuration drift (removed) at /missing_control",
+      "rule_id": "config-drift.removed",
+      "rule_version": "0.1.0",
+      "scanner": {
+        "dialect_version": "0.1.0",
+        "name": "koality-config-drift-detector",
+        "output_dialect": "config-drift-json",
+        "version": "0.1.0"
+      },
+      "severity": "high",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "70c0a85b26ae2edf665afacfc92abed81b4d53dce88e664a8def23631d6be307",
+      "ext_drift_change_type": "changed",
+      "ext_drift_expected": {
+        "enum": [
+          "strict",
+          "audit"
+        ]
+      },
+      "ext_drift_observed": "disabled",
+      "ext_drift_pointer": "/mode",
+      "ext_drift_severity_source": "baseline.severity_map",
+      "ext_drift_type": "unapproved-value",
+      "finding_id": "06797299c1a3ac26c2df47bb981e275a62bc9198781ddaffd89c08bf0d3ddc09",
+      "location": {
+        "path": "tests/fixtures/snapshot_severity_golden.json"
+      },
+      "message": "Configuration drift (changed) at /mode",
+      "rule_id": "config-drift.changed",
+      "rule_version": "0.1.0",
+      "scanner": {
+        "dialect_version": "0.1.0",
+        "name": "koality-config-drift-detector",
+        "output_dialect": "config-drift-json",
+        "version": "0.1.0"
+      },
+      "severity": "high",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    },
+    {
+      "confidence": "high",
+      "envelope_version": "0",
+      "evidence_hash": "7422b466ecb759c5137ce6f71e2444132f298ffe758e82772725b18d71cac165",
+      "ext_drift_change_type": "changed",
+      "ext_drift_expected": {
+        "maximum": 5,
+        "minimum": 1
+      },
+      "ext_drift_observed": "three",
+      "ext_drift_pointer": "/retries",
+      "ext_drift_severity_source": "baseline.severity_map",
+      "ext_drift_status": "insufficient_evidence",
+      "ext_drift_type": "insufficient_evidence",
+      "finding_id": "2bde730562e187bdf4b436c9f42ca76d3156fb236de3e4d35827e1ea05ca6f69",
+      "location": {
+        "path": "tests/fixtures/snapshot_severity_golden.json"
+      },
+      "message": "Configuration drift (changed) at /retries",
+      "rule_id": "config-drift.changed",
+      "rule_version": "0.1.0",
+      "scanner": {
+        "dialect_version": "0.1.0",
+        "name": "koality-config-drift-detector",
+        "output_dialect": "config-drift-json",
+        "version": "0.1.0"
+      },
+      "severity": "info",
+      "timestamps": {
+        "ingested_at": "1970-01-01T00:00:00Z"
+      }
+    }
+  ],
+  "pack": {
+    "name": "generic-json",
+    "version": "0.1.0"
+  }
+}
