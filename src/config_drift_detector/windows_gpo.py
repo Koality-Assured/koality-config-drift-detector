@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import copy
 import math
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Sequence
@@ -26,7 +25,8 @@ from config_drift_detector.envelope import normalize_rfc3339_utc
 from config_drift_detector.model import (
     InputError,
     join_pointer,
-    reject_symlink_or_reparse_point,
+    read_utf8_source,
+    reject_credential_keys,
     strict_json_loads,
 )
 
@@ -490,18 +490,23 @@ def normalize_windows_gpo_snapshot(raw_snapshot: dict[str, Any]) -> dict[str, An
     """
     if not isinstance(raw_snapshot, dict):
         raise InputError("Windows/GPO snapshot root must be a JSON object")
+    reject_credential_keys(raw_snapshot)
 
     remaining = copy.deepcopy(raw_snapshot)
 
     for ts_path in ALLOWED_TIMESTAMP_PATHS:
         present, ts_value = _has_allowlisted_timestamp(remaining, ts_path)
         if present:
+            field_name = ".".join(ts_path)
             if not isinstance(ts_value, str):
                 raise InputError(
-                    f"Allow-listed timestamp field {'.'.join(ts_path)!r} must be an "
+                    f"Allow-listed timestamp field {field_name!r} must be an "
                     "RFC 3339 string with timezone"
                 )
-            normalize_rfc3339_utc(ts_value)
+            try:
+                normalize_rfc3339_utc(ts_value)
+            except InputError as exc:
+                raise InputError(f"{exc} at {field_name!r}") from exc
             _delete_path_if_present(remaining, ts_path)
 
     canonical: dict[str, Any] = {}
@@ -648,6 +653,7 @@ def evaluate_windows_gpo_controls(
     """
     if not isinstance(raw_snapshot, dict):
         raise InputError("Windows/GPO snapshot root must be a JSON object")
+    reject_credential_keys(raw_snapshot)
     if profile == "ad":
         specs = AD_GPO_CONTROLS
     elif profile == "host":
@@ -718,29 +724,6 @@ def annotate_windows_gpo_records(records: list[DriftRecord]) -> list[DriftRecord
     return annotated
 
 
-def _read_json_utf8_source(path: str | Path, *, source_label: str = "input") -> str:
-    path_str = str(path)
-    if not path_str or "\x00" in path_str:
-        raise InputError(f"Invalid {source_label} path")
-
-    if path_str == "-":
-        try:
-            return sys.stdin.buffer.read().decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise InputError(f"{source_label} is not valid UTF-8") from exc
-        except OSError as exc:
-            raise InputError(f"Cannot read {source_label}: {exc}") from exc
-
-    target = Path(path)
-    reject_symlink_or_reparse_point(target, source_label=source_label)
-    try:
-        return target.read_bytes().decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise InputError(f"{source_label} is not valid UTF-8") from exc
-    except OSError as exc:
-        raise InputError(f"Cannot read {source_label}: {exc}") from exc
-
-
 class WindowsGpoAdapter:
     """Strict JSON adapter for Windows/GPO/host-security exports."""
 
@@ -756,5 +739,5 @@ class WindowsGpoAdapter:
         return normalize_windows_gpo_snapshot(raw_obj)
 
     def load(self, path: str | Path, *, source_label: str = "input") -> dict[str, Any]:
-        raw = _read_json_utf8_source(path, source_label=source_label)
+        raw = read_utf8_source(path, source_label=source_label)
         return self.parse(raw, source_label=source_label)

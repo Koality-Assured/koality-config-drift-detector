@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -14,8 +13,8 @@ from config_drift_detector.model import (
     MAX_JSON_DEPTH,
     InputError,
     _reject_unpaired_surrogates,
+    read_utf8_source,
     reject_credential_keys,
-    reject_symlink_or_reparse_point,
     strict_json_loads,
 )
 from config_drift_detector.windows_gpo import WindowsGpoAdapter
@@ -59,27 +58,8 @@ class Adapter(Protocol):
 
 
 def _read_utf8_source(path: str | Path, *, source_label: str = "input") -> str:
-    """Read raw UTF-8 text from a filesystem path or stdin (``-``)."""
-    path_str = str(path)
-    if not path_str or "\x00" in path_str:
-        raise InputError(f"Invalid {source_label} path")
-
-    if path_str == "-":
-        try:
-            return sys.stdin.buffer.read().decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise InputError(f"{source_label} is not valid UTF-8") from exc
-        except OSError as exc:
-            raise InputError(f"Cannot read {source_label}: {exc}") from exc
-
-    target = Path(path)
-    reject_symlink_or_reparse_point(target, source_label=source_label)
-    try:
-        return target.read_bytes().decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise InputError(f"{source_label} is not valid UTF-8") from exc
-    except OSError as exc:
-        raise InputError(f"Cannot read {source_label}: {exc}") from exc
+    """Read raw UTF-8 text via the shared TOCTOU-hardened loader."""
+    return read_utf8_source(path, source_label=source_label)
 
 
 def _format_utc_rfc3339(value: datetime) -> str:

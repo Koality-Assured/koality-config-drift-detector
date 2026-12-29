@@ -39,10 +39,17 @@ _LOCATION_HASH_FIELDS = (
     "endpoint",
 )
 
-# Strict end-of-string (\Z) patterns avoid Python regex `$` matching before a trailing `\n`.
+# Strict ASCII digit ([0-9]) and end-of-string (\Z) patterns avoid Unicode digit
+# acceptance (\d) and Python regex `$` matching before a trailing `\n`.
 _SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 _EXT_KEY_RE = re.compile(r"ext_[a-z0-9]+_[a-z0-9_]+\Z")
-_RFC3339_UTC_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\Z")
+_RFC3339_INPUT_RE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:\.[0-9]+)?(?:[Zz]|[+-][0-9]{2}:[0-9]{2})\Z"
+)
+_RFC3339_UTC_RE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?Z\Z"
+)
 
 
 def sha256_hex(text: str) -> str:
@@ -79,20 +86,21 @@ def normalize_rfc3339_utc(value: str) -> str:
     """Validate an RFC 3339 timestamp with timezone and return canonical UTC ending in 'Z'."""
     if not isinstance(value, str):
         raise InputError("Timestamp must be a string")
-    if not value or value != value.strip() or "\n" in value or "\r" in value:
-        raise InputError(f"Invalid RFC 3339 timestamp: {value!r}")
-    if "T" not in value and "t" not in value:
-        raise InputError(f"Invalid RFC 3339 timestamp: {value!r}")
+    if not _RFC3339_INPUT_RE.fullmatch(value):
+        raise InputError("Invalid RFC 3339 timestamp")
 
     iso_candidate = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
     try:
         parsed = datetime.fromisoformat(iso_candidate)
     except ValueError as exc:
-        raise InputError(f"Invalid RFC 3339 timestamp: {value!r}") from exc
+        raise InputError("Invalid RFC 3339 timestamp") from exc
     if parsed.tzinfo is None:
-        raise InputError(f"Timestamp must include a timezone designator: {value!r}")
+        raise InputError("Timestamp must include a timezone designator")
 
-    utc_dt = parsed.astimezone(timezone.utc)
+    try:
+        utc_dt = parsed.astimezone(timezone.utc)
+    except OverflowError as exc:
+        raise InputError("Timestamp is out of representable UTC range") from exc
     if utc_dt.microsecond:
         frac = f"{utc_dt.microsecond:06d}".rstrip("0")
         return utc_dt.strftime("%Y-%m-%dT%H:%M:%S") + f".{frac}Z"

@@ -646,15 +646,55 @@ def test_timestamp_allowlist_default_deny_and_byte_identical_recapture(
         "when_changed": "2026-12-29T12:00:00Z",
     }
 
-    # Invalid allow-listed timestamps fail closed with InputError / exit 2.
+    # Invalid allow-listed timestamps fail closed with InputError / exit 2 without echoing value.
     adapter = WindowsGpoAdapter()
     for path_tuple in ALLOWED_TIMESTAMP_PATHS[:2]:
-        bad = {path_tuple[0]: "2026-12-29T12:00:00"}  # naive timestamp
-        with pytest.raises(InputError):
+        bad_val = "2026-12-29T12:00:00"  # naive timestamp
+        bad = {path_tuple[0]: bad_val}
+        with pytest.raises(InputError) as exc_info:
             adapter.parse(json.dumps(bad))
+        assert path_tuple[0] in str(exc_info.value)
+        assert bad_val not in str(exc_info.value)
         bad_type = {path_tuple[0]: 12345}
         with pytest.raises(InputError):
             adapter.parse(json.dumps(bad_type))
+
+    # UTC overflow and non-RFC-3339 / Arabic-Indic timestamps exit 2 via CLI (never exit 1).
+    for ts_label, bad_ts in (
+        ("overflow_high", "9999-12-31T23:59:59-05:00"),
+        ("overflow_low", "0001-01-01T00:00:00+05:00"),
+        ("arabic_indic", "\u0662\u0660\u0662\u0666-12-29T12:00:00Z"),
+        ("no_colon_offset", "2026-12-29T12:00:00+0500"),
+    ):
+        bad_file = tmp_path / f"ts_{ts_label}.json"
+        bad_file.write_text(json.dumps({**base_snap, "captured_at": bad_ts}), "utf-8")
+        res_ts = _run_cbdd(
+            "detect",
+            str(bad_file),
+            "--adapter",
+            "windows-gpo",
+            "--baseline",
+            str(ad_base),
+        )
+        assert res_ts.returncode == 2, f"{ts_label} returned {res_ts.returncode}"
+        assert bad_ts.encode("utf-8") not in res_ts.stderr
+        err_ts = json.loads(res_ts.stderr.decode("utf-8"))
+        assert err_ts["ok"] is False
+        assert "captured_at" in err_ts["error"]
+
+    res_ingested_overflow = _run_cbdd(
+        "detect",
+        str(FIXTURES / "windows_ad_gpo_compliant.json"),
+        "--adapter",
+        "windows-gpo",
+        "--baseline",
+        str(ad_base),
+        "--ingested-at",
+        "9999-12-31T23:59:59-05:00",
+    )
+    assert res_ingested_overflow.returncode == 2
+    assert b"9999-12-31T23:59:59-05:00" not in res_ingested_overflow.stderr
+    assert json.loads(res_ingested_overflow.stderr.decode("utf-8"))["ok"] is False
 
 
 def test_credential_guard_and_legacy_group_policy_password_quirk(
@@ -677,6 +717,17 @@ def test_credential_guard_and_legacy_group_policy_password_quirk(
     )
     out_file = tmp_path / "must_not_exist.json"
     for payload, expected_ptr in cases:
+        # Direct API calls must also reject credential keys without echoing raw values.
+        with pytest.raises(InputError) as norm_exc:
+            normalize_windows_gpo_snapshot(payload)
+        assert sentinel not in str(norm_exc.value)
+        assert expected_ptr in str(norm_exc.value)
+
+        with pytest.raises(InputError) as eval_exc:
+            evaluate_windows_gpo_controls(payload, profile="ad")
+        assert sentinel not in str(eval_exc.value)
+        assert expected_ptr in str(eval_exc.value)
+
         bad_file = tmp_path / "cred.json"
         bad_file.write_text(json.dumps(payload), encoding="utf-8")
         res = _run_cbdd(
@@ -830,38 +881,62 @@ def test_windows_gpo_rejects_symlink_exit_2(tmp_path: Path) -> None:
 
 def test_windows_gpo_accept_list_and_custom_baseline_rule(tmp_path: Path) -> None:
     # Consumer overrides password_min_length to 16; snapshot has 14 -> drift (not hardcoded 14).
-    custom_base = parse_baseline_v1(
-        {
-            "baseline_version": "1.0.0",
-            "baseline_profile": "synthetic-custom-org-profile",
-            "rules": {
-                "/ad/password_min_length": {"minimum": 16},
-            },
-        }
-    )
+    custom_doc = {
+        "baseline_version": "1.0.0",
+        "baseline_profile": "synthetic-custom-org-profile",
+        "rules": {
+            "/ad/password_min_length": {"minimum": 16},
+        },
+        "accept_list": [
+            {
+                "pointer": "/ad/password_min_length",
+                "observed": 14,
+                "owner": "example-ad-team",
+                "justification": "Synthetic temporary exception for migration window.",
+                "expires_at": "2027-06-30",
+            }
+        ],
+    }
+    custom_base = parse_baseline_v1(custom_doc)
     assert custom_base.baseline_profile == "synthetic-custom-org-profile"
     base_file = tmp_path / "custom_base.json"
-    base_file.write_text(
-        json.dumps(
-            {
-                "baseline_version": "1.0.0",
-                "baseline_profile": "synthetic-custom-org-profile",
-                "rules": {"/ad/password_min_length": {"minimum": 16}},
-            }
-        ),
-        encoding="utf-8",
-    )
-    res = _run_cbdd(
+    base_file.write_text(json.dumps(custom_doc), encoding="utf-8")
+
+    # Active accept-list suppresses matching drift -> exit 0, empty findings.
+    res_active = _run_cbdd(
         "detect",
         str(FIXTURES / "windows_ad_gpo_compliant.json"),
         "--adapter",
         "windows-gpo",
         "--baseline",
         str(base_file),
+        "--as-of",
+        "2026-12-29",
     )
-    assert res.returncode == 1
-    env = json.loads(res.stdout.decode("utf-8"))
-    assert len(env["findings"]) == 1
-    assert env["findings"][0]["ext_drift_pointer"] == "/ad/password_min_length"
-    assert env["findings"][0]["severity"] == "medium"
-    assert "ext_drift_status" not in env["findings"][0]
+    assert res_active.returncode == 0
+    env_active = json.loads(res_active.stdout.decode("utf-8"))
+    assert validate_envelope(env_active) == []
+    assert env_active["findings"] == []
+
+    # Expired accept-list emits finding flagged insufficient_evidence -> exit 1.
+    res_expired = _run_cbdd(
+        "detect",
+        str(FIXTURES / "windows_ad_gpo_compliant.json"),
+        "--adapter",
+        "windows-gpo",
+        "--baseline",
+        str(base_file),
+        "--as-of",
+        "2027-07-01",
+    )
+    assert res_expired.returncode == 1
+    env_expired = json.loads(res_expired.stdout.decode("utf-8"))
+    assert validate_envelope(env_expired) == []
+    assert len(env_expired["findings"]) == 1
+    finding = env_expired["findings"][0]
+    assert finding["ext_drift_pointer"] == "/ad/password_min_length"
+    assert finding["severity"] == "medium"
+    assert finding["ext_drift_status"] == "insufficient_evidence"
+    assert finding["ext_drift_accept_expired"] is True
+    assert finding["ext_drift_accept_owner"] == "example-ad-team"
+    assert finding["ext_drift_accept_expires_at"] == "2027-06-30"

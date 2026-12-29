@@ -153,3 +153,25 @@ def test_load_config_file_rejects_invalid_utf8(tmp_path: Path) -> None:
 def test_load_config_file_rejects_null_byte_path() -> None:
     with pytest.raises(InputError, match="Invalid snapshot path"):
         load_config_file("snap\x00.json", source_label="snapshot")
+
+
+def test_read_utf8_source_rejects_directory_and_toctou_swap(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from config_drift_detector.model import read_utf8_source
+
+    with pytest.raises(InputError, match="regular file"):
+        read_utf8_source(tmp_path, source_label="snapshot")
+
+    sample = tmp_path / "sample.json"
+    sample.write_text("{}", encoding="utf-8")
+    real_stat = sample.stat()
+    swapped_stat = SimpleNamespace(
+        st_mode=real_stat.st_mode,
+        st_dev=real_stat.st_dev,
+        st_ino=real_stat.st_ino + 1,
+        st_file_attributes=0,
+    )
+    with patch("config_drift_detector.model.os.fstat", return_value=swapped_stat):
+        with pytest.raises(InputError, match="changed while opening"):
+            read_utf8_source(sample, source_label="snapshot")
