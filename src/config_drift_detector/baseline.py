@@ -13,6 +13,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker
 
+from config_drift_detector.adapters import load_with_adapter
 from config_drift_detector.diff import DriftRecord
 from config_drift_detector.model import (
     _FORBIDDEN_KEYS,
@@ -331,9 +332,23 @@ def parse_baseline_v1(data: dict[str, Any]) -> BaselineV1:
     )
 
 
-def load_baseline_file(path: str, *, source_label: str = "baseline") -> BaselineV1:
-    """Load, strictly parse, and validate a versioned v1 baseline file or stdin."""
-    raw_obj = load_config_file(path, source_label=source_label)
+def load_baseline_file(
+    path: str,
+    *,
+    source_label: str = "baseline",
+    adapter_name: str | None = None,
+) -> BaselineV1:
+    """Load, strictly parse, and validate a versioned v1 baseline file (JSON/YAML) or stdin."""
+    if adapter_name is not None:
+        raw_obj = load_with_adapter(
+            path, adapter_name=adapter_name, source_label=source_label
+        )
+    elif path != "-" and Path(path).suffix.casefold() in {".yaml", ".yml"}:
+        raw_obj = load_with_adapter(
+            path, adapter_name="yaml", source_label=source_label
+        )
+    else:
+        raw_obj = load_config_file(path, source_label=source_label)
     return parse_baseline_v1(raw_obj)
 
 
