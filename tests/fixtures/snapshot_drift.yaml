@@ -1,0 +1,13 @@
+annotations:
+  app/tier: frontend
+  meta~1/key: v2
+  owner~team: platform
+debug: false
+enabled: 1
+features:
+  - audit
+  - fips
+ports:
+  http: 80
+  https: 443
+retries: 3

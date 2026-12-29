@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import NoReturn, Sequence
 
 from config_drift_detector import __version__
+from config_drift_detector.adapters import list_adapters, load_with_adapter
 from config_drift_detector.baseline import (
     evaluate_baseline,
     expired_accept_entries,
@@ -117,13 +118,58 @@ def _build_parser() -> _StrictArgumentParser:
         ),
     )
 
+    adapter_names = tuple(adapter.name for adapter in list_adapters())
+    detect_parser = subparsers.add_parser(
+        "detect",
+        help="Detect drift using a registered adapter (json/yaml) against a versioned baseline.",
+    )
+    detect_parser.add_argument(
+        "snapshot",
+        help="Path to the snapshot file (.json, .yaml, .yml) or '-' for stdin.",
+    )
+    detect_parser.add_argument(
+        "--baseline",
+        required=True,
+        help="Path to the versioned baseline-v1 file (.json, .yaml, .yml) or '-' for stdin.",
+    )
+    detect_parser.add_argument(
+        "--adapter",
+        choices=adapter_names,
+        default=None,
+        help=(
+            "Snapshot adapter name (auto-detected from file extension when omitted; "
+            "required when reading snapshot from stdin '-')."
+        ),
+    )
+    detect_parser.add_argument(
+        "--as-of",
+        default=None,
+        help=(
+            "Optional UTC date (YYYY-MM-DD) for deterministic accept-list expiry "
+            "evaluation (defaults to current UTC date)."
+        ),
+    )
+    detect_parser.add_argument(
+        "--out",
+        default=None,
+        help="Optional output file path (defaults to stdout; '-' also writes stdout).",
+    )
+    detect_parser.add_argument(
+        "--ingested-at",
+        default=None,
+        help=(
+            "Optional RFC 3339 UTC timestamp for findings.timestamps.ingested_at "
+            "(defaults to 1970-01-01T00:00:00Z)."
+        ),
+    )
+
     validate_parser = subparsers.add_parser(
         "validate-baseline",
-        help="Validate a versioned baseline-v1 JSON file against the schema and safety guards.",
+        help="Validate a versioned baseline-v1 JSON/YAML file against the schema and safety guards.",
     )
     validate_parser.add_argument(
         "baseline",
-        help="Path to the baseline JSON file (or '-' for stdin).",
+        help="Path to the baseline JSON or YAML file (or '-' for stdin).",
     )
     validate_parser.add_argument(
         "--as-of",
@@ -171,6 +217,31 @@ def main(argv: Sequence[str] | None = None) -> int:
                     baseline_version=baseline_v1.baseline_version,
                     baseline_profile=baseline_v1.baseline_profile,
                 )
+            _write_output(serialize_envelope(envelope), args.out)
+            return EXIT_DRIFT if records else EXIT_OK
+
+        if args.command == "detect":
+            if args.snapshot == "-" and args.baseline == "-":
+                raise InputError("Cannot read both snapshot and baseline from stdin")
+            as_of_date = (
+                today_utc()
+                if args.as_of is None
+                else parse_iso_date(args.as_of, field_label="--as-of")
+            )
+            baseline_v1 = load_baseline_file(args.baseline, source_label="baseline")
+            snapshot = load_with_adapter(
+                args.snapshot,
+                adapter_name=args.adapter,
+                source_label="snapshot",
+            )
+            records = evaluate_baseline(baseline_v1, snapshot, as_of=as_of_date)
+            envelope = build_envelope(
+                records,
+                snapshot_path=args.snapshot,
+                ingested_at=args.ingested_at,
+                baseline_version=baseline_v1.baseline_version,
+                baseline_profile=baseline_v1.baseline_profile,
+            )
             _write_output(serialize_envelope(envelope), args.out)
             return EXIT_DRIFT if records else EXIT_OK
 

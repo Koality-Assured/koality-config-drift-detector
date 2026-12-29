@@ -20,9 +20,9 @@
 
 ---
 
-## Status: Slices 0 & 1 (Foundation + Baseline Format)
+## Status: Slices 0, 1 & 2 (Foundation + Baseline Format + Generic JSON/YAML Adapters)
 
-This repository implements **Slice 0** and **Slice 1** of `koality-config-drift-detector`:
+This repository implements **Slice 0**, **Slice 1**, and the generic **JSON/YAML adapter architecture** of **Slice 2** for `koality-config-drift-detector`:
 
 - **Canonical config model & strict RFC 8259 JSON loader** (`src/config_drift_detector/model.py`):
   - Rejects `NaN`, `Infinity`, and `-Infinity` (`parse_constant`), overflowing numbers such as `1e999` (`parse_float`), and unpaired UTF-16 surrogates.
@@ -44,12 +44,19 @@ This repository implements **Slice 0** and **Slice 1** of `koality-config-drift-
   - Validates baselines against Draft 2020-12 schema plus strict `\A...\Z` regex checks, calendar date checks, `minimum <= maximum`, and decoded pointer credential-key guards.
   - Active accept-list entries (`expires_at >= as_of`) suppress matching drift; expired entries (`expires_at < as_of`) emit findings flagged `ext_drift_status: "insufficient_evidence"` and `ext_drift_accept_expired: true`.
   - Ships authoring guide ([`docs/BASELINE.md`](docs/BASELINE.md)) and synthetic example template ([`examples/baseline-template.json`](examples/baseline-template.json)) — no bundled CIS-derived starter baselines.
+- **Pluggable adapter architecture — `json` & `yaml`** (`src/config_drift_detector/adapters.py`, [`docs/ADAPTERS.md`](docs/ADAPTERS.md)):
+  - Clean `Adapter` protocol (`name`, `extensions`, `capture_guidance`, `parse`, `load`) with deterministic registry (`get_adapter`, `list_adapters`, `detect_adapter_for_path`).
+  - Generic `json` adapter reuses `strict_json_loads` and `reject_credential_keys`.
+  - Generic `yaml` adapter uses a strict `yaml.SafeLoader` subclass (single document, mapping root, rejects `!!python/*`, `!!binary`/`!!set`/`!!omap`/`!!pairs`, anchors/aliases/merge keys, duplicate keys, non-string mapping keys, non-finite floats, naive timestamps, unpaired surrogates, nesting > `128`, and credential-looking keys).
+  - Canonical equivalence: identical snapshots in JSON and YAML yield identical drift records, identical `evidence_hash` values, and byte-identical envelopes when passed via stdin (`-`).
+  - Auto-detects `.json`, `.yaml`, and `.yml` extensions when `--adapter` is omitted.
 - **`cbdd` CLI** (`src/config_drift_detector/cli.py`):
   - Offline only: no LLM calls, no network calls, no credential handling.
+  - `cbdd detect` loads snapshots via the adapter registry (JSON/YAML, auto-detected or `--adapter`), evaluates against a versioned JSON/YAML `baseline-v1` document, and emits envelope v0 JSON.
   - `cbdd diff` requires a versioned `baseline-v1` document by default (unversioned baselines exit `2`); pass `--raw` for Slice 0 plain JSON-tree diff.
-  - `cbdd validate-baseline` checks schema conformance, safety guards, and expired accept-list counts.
+  - `cbdd validate-baseline` checks schema conformance, safety guards, and expired accept-list counts for JSON and YAML baselines.
 
-Capabilities planned for **Slices 2–4** (pluggable YAML/Windows/GPO adapters, baseline-derived severity mapping, and GHCR release packaging) are **not implemented yet** — see [Roadmap](#roadmap) below.
+Capabilities planned after the POC bar (Windows/GPO parity adapter port, baseline-derived severity mapping in **Slice 3**, and GHCR release packaging in **Slice 4**) are **not implemented yet** — see [Roadmap](#roadmap) below.
 
 ## Install
 
@@ -61,11 +68,25 @@ cd koality-config-drift-detector
 python -m pip install -e ".[dev]"
 ```
 
+## Quickstart Demo (`cbdd detect`)
+
+```bash
+# Committed YAML baseline vs drifted YAML snapshot → envelope v0 drift findings (exit 1)
+cbdd detect tests/fixtures/snapshot_drift.yaml --baseline tests/fixtures/baseline_demo.yaml --as-of 2026-12-29
+```
+
 ## CLI Usage
 
 ```bash
-# Validate a versioned baseline-v1 document
+# Detect drift with auto-detected adapter (.json, .yaml, .yml) against a JSON or YAML baseline
+cbdd detect tests/fixtures/snapshot_drift.yaml --baseline tests/fixtures/baseline_demo.yaml --as-of 2026-12-29
+
+# Explicit adapter selection (required when reading snapshot from stdin '-')
+cat tests/fixtures/snapshot_drift.yaml | cbdd detect - --adapter yaml --baseline tests/fixtures/baseline_demo.yaml --as-of 2026-12-29
+
+# Validate a versioned baseline-v1 document (JSON or YAML)
 cbdd validate-baseline examples/baseline-template.json --as-of 2026-12-29
+cbdd validate-baseline tests/fixtures/baseline_demo.yaml --as-of 2026-12-29
 
 # Evaluate a snapshot against a versioned baseline (default mode; writes envelope v0 JSON)
 cbdd diff snapshot.json --baseline examples/baseline-template.json --as-of 2026-12-29
@@ -74,10 +95,7 @@ cbdd diff snapshot.json --baseline examples/baseline-template.json --as-of 2026-
 cbdd diff snapshot.json --baseline plain-config.json --raw
 
 # Write output to a file with an explicit RFC 3339 UTC timestamp
-cbdd diff snapshot.json --baseline examples/baseline-template.json --as-of 2026-12-29 --out drift.json --ingested-at 2026-12-29T12:00:00Z
-
-# Read snapshot from stdin
-cat snapshot.json | cbdd diff - --baseline examples/baseline-template.json --as-of 2026-12-29
+cbdd detect tests/fixtures/snapshot_drift.yaml --baseline tests/fixtures/baseline_demo.yaml --as-of 2026-12-29 --out drift.json --ingested-at 2026-12-29T12:00:00Z
 ```
 
 `python -m config_drift_detector.cli` accepts the exact same arguments.
@@ -127,7 +145,7 @@ pytest tests
 | --- | --- | --- |
 | Slice 0 | Canonical model, RFC 6901 diff engine, strict JSON & credential guards, envelope v0 emitter, `cbdd diff` CLI, golden tests | **Implemented** |
 | Slice 1 | Versioned baseline schema (`baseline_version`), rule constraints, time-bounded accept-lists, `cbdd validate-baseline`, authoring guide | **Implemented** |
-| Slice 2 | Pluggable adapter architecture (generic YAML, Windows/GPO parity port) | Planned |
+| Slice 2 | Pluggable adapter architecture — generic `json` & `yaml` adapters, `cbdd detect`, snapshot-capture guidance (`docs/ADAPTERS.md`), Windows/GPO parity port planned | **Implemented (JSON/YAML)** |
 | Slice 3 | Baseline-derived severity classification and `insufficient_evidence` propagation | Planned |
 | Slice 4 | Offline GHCR container release and reproducible tagged builds | Planned |
 
